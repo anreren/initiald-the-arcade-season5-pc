@@ -1,0 +1,83 @@
+//! Native `IndRun.dll` patches for Initial D THE ARCADE Season 5:
+//! - Issue #23 mid-race anti-tamper fixes (`+0x0e8a1`, `+0x1c54c`, `+0x2876f`)
+//! - `SteerBrake` = 0% (`+0x27345`: `xorps xmm0, xmm0; nop*5`), eliminating steering speed loss
+//!   while keeping Turn Authority = 100% and Drift/Corner Grip = 100% (pure arcade feel).
+
+use std::thread;
+use std::time::Duration;
+
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_GUARD, PAGE_NOACCESS,
+    VirtualProtect, VirtualQuery,
+};
+
+const SET_STEER_RVA: usize = 0x5efe0;
+const INPUT_PTR_RVA: usize = 0x21c718;
+const STEER_BRAKE_RVA: usize = 0x27345; // f3 0f 10 80 20 03 00 00 (movss xmm0, [rax+0x320])
+
+pub fn spawn_indrun_patch_thread() {
+    let _ = thread::Builder::new()
+        .name("idac-indrun-patch".into())
+        .spawn(|| {
+            let wide: Vec<u16> = "IndRun.dll\0".encode_utf16().collect();
+            loop {
+                let h = unsafe { GetModuleHandleW(wide.as_ptr()) };
+                if !h.is_null() {
+                    let base = h as usize;
+                    if unsafe { verify_season5(base) } {
+                        unsafe {
+                            // 1) Issue #23 mid-race anti-tamper fixes
+                            patch_bytes(base + 0x0e8a1, &[0x41, 0xB9, 0x01, 0x00, 0x00, 0x00, 0x90]);
+                            patch_bytes(base + 0x1c54c, &[0xE9, 0x8F, 0x00, 0x00, 0x00, 0x90]);
+                            patch_bytes(base + 0x2876f, &[0xE9, 0xAC, 0x00, 0x00, 0x00, 0x90]);
+
+                            // 2) Corner Speed Loss (SteerBrake) = 0%:
+                            //    replace 8-byte `movss xmm0, [rax+0x320]` with `xorps xmm0, xmm0` + 5 nops
+                            patch_bytes(
+                                base + STEER_BRAKE_RVA,
+                                &[0x0F, 0x57, 0xC0, 0x90, 0x90, 0x90, 0x90, 0x90],
+                            );
+                        }
+                        break;
+                    }
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        });
+}
+
+unsafe fn readable(p: usize, size: usize) -> bool {
+    if !(0x10000..0x8000_0000_0000).contains(&p) {
+        return false;
+    }
+    let mut mbi: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+    let n = VirtualQuery(
+        p as *const _,
+        &mut mbi,
+        std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+    );
+    if n == 0 || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0 {
+        return false;
+    }
+    p + size <= mbi.BaseAddress as usize + mbi.RegionSize
+}
+
+unsafe fn verify_season5(base: usize) -> bool {
+    let steer = base + SET_STEER_RVA;
+    if !readable(steer, 7) {
+        return false;
+    }
+    let sh = std::slice::from_raw_parts(steer as *const u8, 7);
+    let sdisp = i32::from_le_bytes([sh[3], sh[4], sh[5], sh[6]]);
+    sh[..3] == [0x48, 0x8B, 0x0D]
+        && (steer + 7).wrapping_add_signed(sdisp as isize) == (base + INPUT_PTR_RVA)
+}
+
+unsafe fn patch_bytes(addr: usize, bytes: &[u8]) {
+    let mut old = 0u32;
+    if VirtualProtect(addr as *const _, bytes.len(), PAGE_EXECUTE_READWRITE, &mut old) != 0 {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), addr as *mut u8, bytes.len());
+        VirtualProtect(addr as *const _, bytes.len(), old, &mut old);
+    }
+}

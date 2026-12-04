@@ -1,0 +1,469 @@
+//! Embedded HTTP server for IDAC Season 5 Reimagined (Phase 2).
+//!
+//! Runs on `127.0.0.1:<port>` (default 18310) inside `dxgi.dll`, proxying standard
+//! endpoints to `wal_alls`'s built-in `idac` server while unlocking Season 5 Time
+//! Releases, Offline Events (Stamp, Battle Gift, Round, Collabo, League), and
+//! persistent Local Teams (`Y:\idac\teams.json`).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+use crate::server_config::{ServerConfig, get_server_config, log_line};
+use crate::teams::TeamStore;
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(1_796_000_000)
+}
+
+/// Discovers `wal_alls`'s internal `idac` HTTP server port (`WAL_PORT + 104`, with log fallback).
+fn discover_wal_idac_port() -> u16 {
+    let base = std::env::var("WAL_PORT")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(33700);
+    let candidate = base.saturating_add(104);
+    let addr: SocketAddr = ([127, 0, 0, 1], candidate).into();
+    if TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok() {
+        return candidate;
+    }
+
+    // Fallback: check wal-alls.log if wal_alls used an ephemeral port
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let log_path = std::path::PathBuf::from(local)
+            .join(r"rea-initiald\wal\run\alls\initial-d-the-arcade-season-5\wal-alls.log");
+        if let Ok(text) = std::fs::read_to_string(log_path) {
+            for line in text.lines().rev() {
+                if let Some(rest) = line.split("idac: server on 127.0.0.1:").nth(1) {
+                    if let Ok(p) = rest.trim().parse::<u16>() {
+                        return p;
+                    }
+                }
+            }
+        }
+    }
+    candidate
+}
+
+pub fn spawn_offline_server() {
+    let cfg = get_server_config();
+    let team_store = TeamStore::new(TeamStore::default_path());
+    let _ = thread::Builder::new()
+        .name("idac-offline-server".into())
+        .spawn(move || {
+            let addr = format!("127.0.0.1:{}", cfg.port);
+            match TcpListener::bind(&addr) {
+                Ok(listener) => {
+                    log_line(&format!(
+                        "server: Phase 2 offline server listening on http://{addr}/310/"
+                    ));
+                    let state = Arc::new(ServerState {
+                        cfg,
+                        teams: Mutex::new(team_store),
+                        upstream_port: None,
+                    });
+                    for stream in listener.incoming().flatten() {
+                        let st = Arc::clone(&state);
+                        thread::spawn(move || {
+                            let _ = handle_client(stream, &st);
+                        });
+                    }
+                }
+                Err(e) => {
+                    log_line(&format!("server: failed to bind {addr}: {e}"));
+                }
+            }
+        });
+}
+
+pub struct ServerState {
+    pub cfg: ServerConfig,
+    pub teams: Mutex<TeamStore>,
+    /// Explicit upstream port for tests; `None` auto-discovers `wal_alls`.
+    pub upstream_port: Option<u16>,
+}
+
+fn header_value<'a>(header: &'a str, key: &str) -> &'a str {
+    header
+        .split(", ")
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| k.trim() == key)
+        .map_or("", |(_, v)| v.trim().trim_matches('"'))
+}
+
+fn parse_route(path: &str) -> (String, String) {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    match parts.iter().position(|p| p.starts_with("initiald")) {
+        Some(i) if parts[i] == "initiald-matching" => (
+            "matching".to_string(),
+            parts.get(i + 1).unwrap_or(&"").to_ascii_lowercase(),
+        ),
+        Some(i) => (
+            parts.get(i + 1).unwrap_or(&"").to_ascii_lowercase(),
+            parts.get(i + 2).unwrap_or(&"").to_ascii_lowercase(),
+        ),
+        None => (
+            String::new(),
+            parts.last().unwrap_or(&"").to_ascii_lowercase(),
+        ),
+    }
+}
+
+pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<()> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut req_line = String::new();
+    if reader.read_line(&mut req_line)? == 0 {
+        return Ok(());
+    }
+    let path = req_line.split_whitespace().nth(1).unwrap_or("/").to_owned();
+
+    let mut content_len: usize = 0;
+    let mut app_header = String::new();
+    let mut raw_headers = Vec::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse().unwrap_or(0);
+            } else if k.trim().eq_ignore_ascii_case("application") {
+                app_header = v.trim().to_owned();
+            }
+            if !k.trim().eq_ignore_ascii_case("host")
+                && !k.trim().eq_ignore_ascii_case("connection")
+            {
+                raw_headers.push(line);
+            }
+        }
+    }
+
+    let mut body = vec![0u8; content_len];
+    if content_len > 0 {
+        reader.read_exact(&mut body)?;
+    }
+
+    let req_json: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let (category, endpoint) = parse_route(&path);
+    let user_id: u64 = header_value(&app_header, "session").parse().unwrap_or(0);
+    let country: u64 = header_value(&app_header, "a_country").parse().unwrap_or(19);
+    let version = header_value(&app_header, "device_version")
+        .replace('.', "")
+        .chars()
+        .take(3)
+        .collect::<String>();
+    let version = if version.len() == 3 {
+        version
+    } else {
+        "310".to_owned()
+    };
+
+    let response_json = if category == "team" {
+        let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
+        store
+            .handle_endpoint(
+                &endpoint,
+                user_id,
+                "PLAYER",
+                country,
+                &state.cfg.store_name,
+                &req_json,
+            )
+            .unwrap_or_else(|| json!({ "status_code": "0" }))
+    } else {
+        let upstream_port = state.upstream_port.unwrap_or_else(discover_wal_idac_port);
+        let mut resp = forward_to_upstream(upstream_port, &path, &raw_headers, &body)
+            .unwrap_or_else(|| json!({ "status_code": "0" }));
+
+        if category == "boot" && endpoint == "getconfigdata" {
+            enrich_config_data(&mut resp, &state.cfg, &version);
+        } else if category == "user" && endpoint == "getdata" {
+            let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
+            enrich_user_data(&mut resp, user_id, &state.cfg, &store);
+        }
+        resp
+    };
+
+    let out_bytes = serde_json::to_vec(&response_json).unwrap_or_else(|_| b"{\"status_code\":\"0\"}".to_vec());
+    let mut out = stream;
+    let resp_head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        out_bytes.len()
+    );
+    out.write_all(resp_head.as_bytes())?;
+    out.write_all(&out_bytes)?;
+    out.flush()
+}
+
+fn forward_to_upstream(
+    port: u16,
+    path: &str,
+    headers: &[String],
+    body: &[u8],
+) -> Option<Value> {
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    let mut up = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    let _ = up.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = up.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let mut req = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    for h in headers {
+        req.push_str(h);
+    }
+    req.push_str("\r\n");
+    up.write_all(req.as_bytes()).ok()?;
+    if !body.is_empty() {
+        up.write_all(body).ok()?;
+    }
+    up.flush().ok()?;
+
+    let mut raw_resp = Vec::new();
+    let _ = up.read_to_end(&mut raw_resp);
+    let split = raw_resp
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4)?;
+    serde_json::from_slice::<Value>(&raw_resp[split..]).ok()
+}
+
+/// Enriches `Boot/GetConfigData` with Season 5 time releases, offline events, and local routing.
+pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
+    let Some(obj) = resp.as_object_mut() else {
+        return;
+    };
+    let now = unix_now();
+    let start_dt = now.saturating_sub(86400);
+    let end_dt = now.saturating_add(86400 * 365);
+    let api = format!("http://127.0.0.1:{}/{version}/", cfg.port);
+
+    obj.insert("status_code".into(), json!("0"));
+    obj.insert("domain_api_game".into(), json!(api.clone()));
+    obj.insert("domain_matching".into(), json!(format!("{api}initiald-matching/")));
+
+    // Unlock Season 5 time releases & avatar gachas
+    obj.insert(
+        "time_release_number".into(),
+        json!(cfg.timerelease_no.to_string()),
+    );
+    obj.insert("timerelease_no".into(), json!(cfg.timerelease_no));
+    obj.insert(
+        "timerelease_avatar_gacha_no".into(),
+        json!(cfg.timerelease_avatar_gacha_no),
+    );
+    obj.insert("collabo_id".into(), json!(cfg.collabo_id));
+    obj.insert("timetrial_disp_date".into(), json!(end_dt));
+    obj.insert("driver_debut_end_date".into(), json!(end_dt));
+    obj.insert(
+        "league_flag".into(),
+        json!(if cfg.enable_league_rewards { 1 } else { 0 }),
+    );
+
+    if cfg.enable_stamp_event {
+        obj.insert("play_stamp_enable".into(), json!(1));
+        obj.insert("play_stamp_bonus_coin".into(), json!(1));
+        obj.insert(
+            "stamp_info".into(),
+            json!([{
+                "stamp_event_id": 1,
+                "start_dt": start_dt,
+                "end_dt": end_dt,
+                "stamp_count_max": 20
+            }]),
+        );
+    }
+
+    if cfg.enable_battle_gift_event {
+        obj.insert(
+            "battle_gift_event_master".into(),
+            json!([{
+                "battle_gift_event_id": 1,
+                "start_dt": start_dt,
+                "end_dt": end_dt
+            }]),
+        );
+    }
+
+    if cfg.enable_round_event {
+        obj.insert(
+            "round_event".into(),
+            json!([{
+                "round_event_id": 1,
+                "round_no": 1,
+                "start_dt": start_dt,
+                "end_dt": end_dt
+            }]),
+        );
+    }
+}
+
+/// Enriches `User/GetData` with persisted local team info and optional sandbox tickets.
+pub fn enrich_user_data(
+    resp: &mut Value,
+    user_id: u64,
+    cfg: &ServerConfig,
+    team_store: &TeamStore,
+) {
+    let Some(obj) = resp.as_object_mut() else {
+        return;
+    };
+
+    if let Some(team) = team_store.find_user_team(user_id) {
+        let info = team_store.build_team_info_json(&team, &cfg.store_name);
+        obj.insert("team_info".into(), info);
+    }
+
+    if cfg.sandbox_free_tickets {
+        if let Some(base) = obj.get_mut("user_base_data").and_then(|v| v.as_object_mut()) {
+            base.insert("cash".into(), json!(999_999));
+            base.insert("dressup_point".into(), json!(9_999));
+            base.insert("avatar_point".into(), json!(9_999));
+        }
+        if let Some(tickets) = obj.get_mut("ticket_data").and_then(|v| v.as_array_mut()) {
+            for t in tickets.iter_mut() {
+                if let Some(to) = t.as_object_mut() {
+                    to.insert("ticket_cnt".into(), json!(99));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enrich_config_enables_events_and_routes_locally() {
+        let cfg = ServerConfig::default();
+        let mut resp = json!({
+            "status_code": "0",
+            "timerelease_no": 0,
+            "stamp_info": [],
+            "battle_gift_event_master": [],
+            "round_event": []
+        });
+        enrich_config_data(&mut resp, &cfg, "310");
+        assert_eq!(resp["domain_api_game"], "http://127.0.0.1:18310/310/");
+        assert_eq!(
+            resp["domain_matching"],
+            "http://127.0.0.1:18310/310/initiald-matching/"
+        );
+        assert_eq!(resp["timerelease_no"], 99);
+        assert_eq!(resp["stamp_info"].as_array().unwrap().len(), 1);
+        assert_eq!(resp["battle_gift_event_master"].as_array().unwrap().len(), 1);
+        assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);
+        assert_eq!(resp["league_flag"], 1);
+    }
+
+    #[test]
+    fn end_to_end_proxy_enriches_upstream_and_persists_team() {
+        // 1. Start mock upstream wal_alls server
+        let up_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_port = up_listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for stream in up_listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                let mut cl = 0usize;
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            cl = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut body = vec![0u8; cl];
+                if cl > 0 {
+                    let _ = reader.read_exact(&mut body);
+                }
+                let reply = if line.contains("GetConfigData") {
+                    r#"{"status_code":"0","timerelease_no":0}"#
+                } else {
+                    r#"{"status_code":"0","user_base_data":{"cash":500}}"#
+                };
+                let mut out = stream;
+                let _ = write!(
+                    out,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    reply.len(),
+                    reply
+                );
+            }
+        });
+
+        // 2. Start our Phase 2 server pointing at mock upstream
+        let srv_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let srv_port = srv_listener.local_addr().unwrap().port();
+        let uniq = unix_now();
+        let teams_file = std::env::temp_dir().join(format!("idac_srv_teams_{uniq}_{srv_port}.json"));
+        let mut cfg = ServerConfig::default();
+        cfg.port = srv_port;
+        let state = Arc::new(ServerState {
+            cfg,
+            teams: Mutex::new(TeamStore::new(teams_file.clone())),
+            upstream_port: Some(up_port),
+        });
+        let st_clone = Arc::clone(&state);
+        thread::spawn(move || {
+            for stream in srv_listener.incoming().flatten() {
+                let st = Arc::clone(&st_clone);
+                thread::spawn(move || {
+                    let _ = handle_client(stream, &st);
+                });
+            }
+        });
+
+        // 3. Call Boot/GetConfigData -> enriched
+        let resp = forward_to_upstream(
+            srv_port,
+            "/310/initiald/Boot/GetConfigData",
+            &["application: device_version=\"3.10.00\", session=\"1000000001\"\r\n".into(), "Content-Length: 2\r\n".into()],
+            b"{}",
+        )
+        .unwrap();
+        assert_eq!(resp["timerelease_no"], 99);
+        assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);
+
+        // 4. Create team -> persisted -> injected into User/GetData
+        let team_body = br#"{"team_name":"RED SUNS"}"#;
+        let team_resp = forward_to_upstream(
+            srv_port,
+            "/310/initiald/Team/CreateTeam",
+            &[
+                "application: device_version=\"3.10.00\", session=\"1000000001\"\r\n".into(),
+                format!("Content-Length: {}\r\n", team_body.len()),
+            ],
+            team_body,
+        )
+        .unwrap();
+        assert_eq!(team_resp["team_info"]["team_name"], "RED SUNS");
+
+        let user_resp = forward_to_upstream(
+            srv_port,
+            "/310/initiald/User/GetData",
+            &["application: device_version=\"3.10.00\", session=\"1000000001\"\r\n".into(), "Content-Length: 2\r\n".into()],
+            b"{}",
+        )
+        .unwrap();
+        assert_eq!(user_resp["team_info"]["team_name"], "RED SUNS");
+        assert_eq!(user_resp["user_base_data"]["cash"], 500);
+
+        let _ = std::fs::remove_file(teams_file);
+    }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "idac-s5-reimagined"
+version = "0.2.0"
+edition = "2021"
+description = "IDAC Season 5 Reimagined — Native PC patches (IndRun #23 + SteerBrake=0) & Embedded Offline Server"
+
+[lib]
+name = "dxgi"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1.0"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemServices",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
