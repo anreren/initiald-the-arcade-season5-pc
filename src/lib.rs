@@ -2,6 +2,7 @@
 
 pub mod events;
 pub mod indrun;
+pub mod menu_patch;
 pub mod net_hook;
 pub mod proxy;
 pub mod server;
@@ -29,6 +30,7 @@ pub unsafe extern "system" fn DllMain(
             .name("idac-reimagined-init".into())
             .spawn(|| {
                 indrun::spawn_indrun_patch_thread();
+                menu_patch::spawn_menu_patch_thread();
                 let port = server_config::get_server_config().port;
                 server::spawn_offline_server();
                 net_hook::spawn_connect_hook_thread(port);

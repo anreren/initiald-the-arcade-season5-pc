@@ -462,6 +462,17 @@ pub fn build_boot_timetrial_event(start_dt: u64, end_dt: u64) -> Value {
     }])
 }
 
+/// Builds Season 5 `special_mode_data` for `Boot/GetConfigData` (parser at RVA `0x77d41e`).
+/// `story_type = 39` (0x27) matches the first chapter in `DT_SpecialModeSelectIcon.uexp`.
+pub fn build_boot_special_mode_data(start_dt: u64, end_dt: u64) -> Value {
+    json!([{
+        "start_dt": start_dt,
+        "end_dt": end_dt,
+        "story_type": 39,
+        "latest_vs_type": 0
+    }])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

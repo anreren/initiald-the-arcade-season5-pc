@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::events::{
-    EventStore, build_boot_expansion_mode_data, build_boot_round_event, build_boot_stamp_info,
-    build_boot_timetrial_event,
+    EventStore, build_boot_expansion_mode_data, build_boot_round_event,
+    build_boot_special_mode_data, build_boot_stamp_info, build_boot_timetrial_event,
 };
 use crate::server_config::{ServerConfig, get_server_config, log_line};
 use crate::teams::TeamStore;
@@ -259,14 +259,19 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     let Some(obj) = resp.as_object_mut() else {
         return;
     };
-    let now = unix_now();
-    let start_dt = now.saturating_sub(86400);
-    let end_dt = now.saturating_add(86400 * 365);
+    // Wide event window (2020-01-01 .. 2038-01-19) so WAL_ALLS_TIMEWARP or timezone offsets
+    // never cause start_dt <= FDateTime::Now() <= end_dt to fail.
+    let start_dt: u64 = 1_577_836_800;
+    let end_dt: u64 = 2_147_483_647;
     let api = format!("http://192.168.158.254/{version}/");
 
     obj.insert("status_code".into(), json!("0"));
     obj.insert("domain_api_game".into(), json!(api.clone()));
     obj.insert("domain_matching".into(), json!(format!("{api}initiald-matching/")));
+    obj.insert("free_continue_enable".into(), json!(1));
+    obj.insert("free_continue_new".into(), json!(1));
+    obj.insert("free_continue_play".into(), json!(1));
+    obj.insert("time_extension_limit".into(), json!(99));
 
     // Fix PvE (Theory / 公道最速理論) "Unable to select because it is not the latest version."
     // Season 5 reports device_version "1.00.00" (from amdaemon PowerOn ver=1.00), while
@@ -307,6 +312,11 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
             build_boot_expansion_mode_data(cfg, start_dt, end_dt),
         );
     }
+
+    obj.insert(
+        "special_mode_data".into(),
+        build_boot_special_mode_data(start_dt, end_dt),
+    );
 
     if cfg.enable_timetrial_event {
         obj.insert(
