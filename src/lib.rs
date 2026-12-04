@@ -2,6 +2,7 @@
 
 pub mod events;
 pub mod indrun;
+pub mod launcher_cfg;
 pub mod matching;
 pub mod menu_patch;
 pub mod net_hook;

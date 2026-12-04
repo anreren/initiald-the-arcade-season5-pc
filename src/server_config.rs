@@ -324,6 +324,66 @@ impl ServerConfig {
             Err(_) => Self::default(),
         }
     }
+
+    pub fn to_toml(&self) -> String {
+        let store_escaped = self.store_name.replace('"', "");
+        let host_escaped = self.host_ip.replace('"', "");
+        format!(
+            "# IDACS5 PC — Offline & Multiplayer Server Settings\n\
+             # Gerenciado pelo IDACS5 PC Launcher (ou edicao manual).\n\n\
+             port = {}\n\
+             store_name = \"{}\"\n\
+             timerelease_no = {}\n\
+             timerelease_avatar_gacha_no = {}\n\n\
+             # Eventos Offline Ativos\n\
+             enable_stamp_event = {}\n\
+             enable_battle_gift_event = {}\n\
+             enable_round_event = {}\n\
+             enable_timetrial_event = {}\n\
+             enable_league_rewards = {}\n\
+             special_story_type = {}\n\
+             expansion_content_id = {}\n\
+             expansion_map_id = {}\n\
+             collabo_id = {}\n\
+             sandbox_free_tickets = {}\n\n\
+             # Fase 3: Multiplayer (Radmin VPN / LAN)\n\
+             multiplayer_mode = \"{}\"\n\
+             host_ip = \"{}\"\n\
+             matching_port = {}\n\
+             relay_port = {}\n\
+             matching_players = {}\n\
+             max_ping_ms = {}\n\
+             cabinet_seat = {}\n",
+            self.port,
+            store_escaped,
+            self.timerelease_no,
+            self.timerelease_avatar_gacha_no,
+            self.enable_stamp_event,
+            self.enable_battle_gift_event,
+            self.enable_round_event,
+            self.enable_timetrial_event,
+            self.enable_league_rewards,
+            self.special_story_type,
+            self.expansion_content_id,
+            self.expansion_map_id,
+            self.collabo_id,
+            self.sandbox_free_tickets,
+            self.multiplayer_mode.as_str(),
+            host_escaped,
+            self.matching_port,
+            self.relay_port,
+            self.matching_players,
+            self.max_ping_ms,
+            self.cabinet_seat,
+        )
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, self.to_toml())
+    }
 }
 
 fn parse_bool(s: &str) -> Option<bool> {

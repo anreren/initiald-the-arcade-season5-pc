@@ -96,7 +96,7 @@ Set-Content -Path $tomlPath -Value $toml -Encoding UTF8
 Write-Host "[OK] Updated $tomlPath" -ForegroundColor Green
 
 # 2. Configure AMDaemon Seat (WAL_ALLS_DIPSW + WAL_ALLS_HOST) via non-destructive userprofile override
-$userProfileDir = Join-Path $LauncherRoot "components\wal\userprofiles\alls"
+$userProfileDir = Join-Path $env:LOCALAPPDATA "rea-initiald\wal\userprofiles\alls"
 $userProfileYaml = Join-Path $userProfileDir "initial-d-the-arcade-season-5.yaml"
 
 if ($Seat -eq 0) {
