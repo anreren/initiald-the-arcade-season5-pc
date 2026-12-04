@@ -78,13 +78,25 @@ def should_include(fname: str) -> bool:
     return any(k in low for k in SAFE_KEYWORDS)
 
 
-def patch_dt_story_type_uexp(raw: bytes) -> bytes:
-    """Changes DisplayNo from 99 -> 3, 4, 5, 6 for Story_02 (MFG), Story_04 (Toho),
-    Story_05 (Diva), and Story_06 (Hot Version) so all appear in Single Story."""
+def patch_dt_story_type_uexp(raw: bytes, uasset_raw: bytes) -> bytes:
+    """Changes ONLY the `DisplayNo` IntProperty from 99 -> 3, 4, 5, 6 for Story_02 (MFG),
+    Story_04 (Toho), Story_05 (Diva), and Story_06 (Hot Version) so all appear in Single Story."""
+    # Read FName table from DT_StoryTypeData.uasset to match exact DisplayNo + IntProperty pair
+    _, _, _, _, _, cc = struct.unpack_from("<iiiiii", uasset_raw, 0)
+    o = 24 + cc * 20 + 4
+    _, o = read_fstring(uasset_raw, o)
+    _, name_cnt, name_off = struct.unpack_from("<III", uasset_raw, o)
+    names = []
+    p = name_off
+    for _ in range(name_cnt):
+        s, p = read_fstring(uasset_raw, p)
+        p += 4
+        names.append(s)
+    disp_idx = names.index("DisplayNo")
+    int_idx = names.index("IntProperty")
+    pat = struct.pack("<QQIIBi", disp_idx, int_idx, 4, 0, 0, 99)
+
     buf = bytearray(raw)
-    # In DT_StoryTypeData.uexp, DisplayNo=99 (0x63) appears as IntProperty (size=4, 0x00, 0x63 00 00 00)
-    # exactly 4 times (for Story_02, Story_04, Story_05, Story_06).
-    pat = struct.pack("<IIBi", 4, 0, 0, 99)
     pos = 0
     next_disp = 3
     patched = 0
@@ -92,7 +104,7 @@ def patch_dt_story_type_uexp(raw: bytes) -> bytes:
         idx = buf.find(pat, pos)
         if idx == -1:
             break
-        struct.pack_into("<i", buf, idx + 9, next_disp)
+        struct.pack_into("<i", buf, idx + 25, next_disp)
         next_disp += 1
         patched += 1
         pos = idx + len(pat)
@@ -168,12 +180,23 @@ def main():
     new_index += write_fstring(mount)
     new_index += struct.pack("<I", len(entries))
 
+    dt_story_uasset_entry = None
+    for e in entries:
+        if e[0] == "GameProject/Content/IND/DataTable/Story/Tables/DT_StoryTypeData.uasset":
+            dt_story_uasset_entry = e
+            break
+
     with src_pak.open("rb") as src, out_pak.open("wb") as dst:
+        dt_story_uasset_raw = None
+        if dt_story_uasset_entry is not None:
+            _, pos, _, uncomp_sz, comp_method, _, blocks, _, _, meta_len = dt_story_uasset_entry
+            dt_story_uasset_raw = decompress_entry(src, pos, comp_method, blocks, uncomp_sz, meta_len)
+
         for fname, pos, comp_sz, uncomp_sz, comp_method, sha1, blocks, flags, cbs, meta_len in entries:
             new_pos = dst.tell()
-            if fname == DT_STORY_TYPE_UEXP:
+            if fname == DT_STORY_TYPE_UEXP and dt_story_uasset_raw is not None:
                 raw = decompress_entry(src, pos, comp_method, blocks, uncomp_sz, meta_len)
-                patched = patch_dt_story_type_uexp(raw)
+                patched = patch_dt_story_type_uexp(raw, dt_story_uasset_raw)
                 p_sha1 = hashlib.sha1(patched).digest()
                 p_len = len(patched)
                 # Write uncompressed Pak v8 entry header (53 bytes) + payload
