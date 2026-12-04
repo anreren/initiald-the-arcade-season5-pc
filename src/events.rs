@@ -471,7 +471,7 @@ pub fn build_boot_special_mode_data(story_type: u32, start_dt: u64, end_dt: u64)
         "start_dt": start_dt,
         "end_dt": end_dt,
         "story_type": story_type,
-        "latest_vs_type": 3
+        "latest_vs_type": 99
     })
 }
 
