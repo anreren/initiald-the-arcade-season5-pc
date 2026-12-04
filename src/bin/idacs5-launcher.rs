@@ -93,8 +93,8 @@ impl IdacLauncherApp {
         if !self.save_all() {
             return;
         }
-        match launch_game(&self.paths) {
-            Ok(()) => self.set_ok("Initial D THE ARCADE Season 5 iniciado!"),
+        match launch_game(&self.gfx, &self.paths) {
+            Ok(()) => self.set_ok("Initial D THE ARCADE Season 5 iniciado com suporte a controle!"),
             Err(e) => self.set_err(e),
         }
     }

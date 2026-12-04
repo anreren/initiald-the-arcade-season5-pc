@@ -552,6 +552,7 @@ pub struct LauncherPaths {
     pub dxgi_dll: PathBuf,
     pub collab_pak: PathBuf,
     pub xelan_ta_ini: PathBuf,
+    pub initiald_launcher_exe: PathBuf,
     pub arcade_launcher_exe: PathBuf,
     pub idacs5_log: PathBuf,
     pub game_log: PathBuf,
@@ -575,6 +576,7 @@ impl LauncherPaths {
             collab_pak: runtime_dir.join(r"App\DAC\WindowsNoEditor\GameProject\Content\Paks\GameProject-WindowsNoEditor_99_P.pak"),
             xelan_ta_ini: PathBuf::from(&gfx.game_root)
                 .join(r"App\DAC\WindowsNoEditor\GameProject\Plugins\XeLan\Content\XeLanConfigTA.ini"),
+            initiald_launcher_exe: PathBuf::from(&gfx.launcher_root).join("initiald-launcher.exe"),
             arcade_launcher_exe: PathBuf::from(&gfx.launcher_root)
                 .join(r"components\wal\arcade-launcher.exe"),
             idacs5_log: app_dir.join("idacs5-pc.log"),
@@ -634,12 +636,26 @@ pub fn save_all_configs(
     Ok(())
 }
 
-/// Launches Initial D THE ARCADE Season 5 via `arcade-launcher.exe` using our saved profile.
-pub fn launch_game(paths: &LauncherPaths) -> Result<(), String> {
+/// Launches Initial D THE ARCADE Season 5 directly via `initiald-launcher.exe --play ta5`
+/// so SDL2 controller/wheel/keyboard `--input-pipe` works 100% seamlessly while honoring our
+/// saved `userprofiles\alls\initial-d-the-arcade-season-5.yaml`, `GameUserSettings.ini`,
+/// `Engine.ini`, `idac-server.toml`, and `XeLanConfigTA.ini`.
+pub fn launch_game(gfx: &GraphicsConfig, paths: &LauncherPaths) -> Result<(), String> {
+    if paths.initiald_launcher_exe.exists() {
+        let render = format!("{}x{}", gfx.width, gfx.height);
+        Command::new(&paths.initiald_launcher_exe)
+            .arg("--play")
+            .arg("ta5")
+            .arg("--render")
+            .arg(&render)
+            .spawn()
+            .map_err(|e| format!("Falha ao iniciar o jogo via initiald-launcher.exe: {e}"))?;
+        return Ok(());
+    }
     if !paths.arcade_launcher_exe.exists() {
         return Err(format!(
-            "arcade-launcher.exe nao encontrado em {}",
-            paths.arcade_launcher_exe.display()
+            "initiald-launcher.exe / arcade-launcher.exe nao encontrado em {}",
+            paths.initiald_launcher_exe.display()
         ));
     }
     if !paths.runtime_dir.exists() {
