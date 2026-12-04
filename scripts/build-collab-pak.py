@@ -93,22 +93,53 @@ def patch_dt_story_type_uexp(raw: bytes, uasset_raw: bytes) -> bytes:
         p += 4
         names.append(s)
     disp_idx = names.index("DisplayNo")
+    st_idx = names.index("StoryType")
+    dg_idx = names.index("DriverGrade")
     int_idx = names.index("IntProperty")
-    pat = struct.pack("<QQIIBi", disp_idx, int_idx, 4, 0, 0, 99)
 
     buf = bytearray(raw)
+    # 1. Unhide DisplayNo 99 -> 3, 4, 5, 6
+    pat_disp = struct.pack("<QQIIBi", disp_idx, int_idx, 4, 0, 0, 99)
     pos = 0
     next_disp = 3
-    patched = 0
+    patched_disp = 0
     while True:
-        idx = buf.find(pat, pos)
+        idx = buf.find(pat_disp, pos)
         if idx == -1:
             break
         struct.pack_into("<i", buf, idx + 25, next_disp)
         next_disp += 1
-        patched += 1
-        pos = idx + len(pat)
-    print(f"  Patched DT_StoryTypeData.uexp: unhid {patched} Story collab modes (DisplayNo 99 -> 3..{next_disp-1})")
+        patched_disp += 1
+        pos = idx + len(pat_disp)
+
+    # 2. Remove impossible LockDisplay/LockSelect requirement StoryType=99 -> 0
+    pat_st = struct.pack("<QQIIBi", st_idx, int_idx, 4, 0, 0, 99)
+    pos = 0
+    patched_st = 0
+    while True:
+        idx = buf.find(pat_st, pos)
+        if idx == -1:
+            break
+        struct.pack_into("<i", buf, idx + 25, 0)
+        patched_st += 1
+        pos = idx + len(pat_st)
+
+    # 3. Also unlock Bunta Challenge (DriverGrade 19 -> 0) immediately
+    pat_dg = struct.pack("<QQIIBi", dg_idx, int_idx, 4, 0, 0, 19)
+    pos = 0
+    patched_dg = 0
+    while True:
+        idx = buf.find(pat_dg, pos)
+        if idx == -1:
+            break
+        struct.pack_into("<i", buf, idx + 25, 0)
+        patched_dg += 1
+        pos = idx + len(pat_dg)
+
+    print(
+        f"  Patched DT_StoryTypeData.uexp: DisplayNo({patched_disp}), "
+        f"LockStoryType({patched_st}), BuntaGrade({patched_dg})"
+    )
     return bytes(buf)
 
 
