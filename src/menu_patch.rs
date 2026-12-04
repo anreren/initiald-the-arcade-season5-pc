@@ -36,6 +36,9 @@ type ProcessEventFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void
 static EXE_BASE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PROCESS_EVENT: AtomicUsize = AtomicUsize::new(0);
 static LOGGED_TIMER_BLOCK: AtomicBool = AtomicBool::new(false);
+/// Allow ~2.5s (150 ticks at 60fps) after each timer/screen start before freezing
+/// so input-unlock delays on screens like `Bp_SeqMenuObtainReward_C` ("START Next") complete cleanly.
+static TIMER_GRACE_TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(150);
 
 /// Reads an ASCII FName from UE4.25+ `FNamePool` without allocating.
 unsafe fn read_fname<'a>(base: usize, comparison_index: u32, buf: &'a mut [u8; 64]) -> Option<&'a str> {
@@ -90,22 +93,36 @@ unsafe extern "C" fn hooked_process_event(
                 if cname == "BP_CountDownTimer_C" {
                     let mut fbuf = [0u8; 64];
                     if let Some(fname) = read_fname(base, uobject_fname_index(func), &mut fbuf) {
-                        if matches!(
+                        if matches!(fname, "ReceiveBeginPlay" | "SetTimer" | "UnPause" | "UnLock") {
+                            TIMER_GRACE_TICKS.store(150, Ordering::Release);
+                        } else if matches!(fname, "TimeupEvent" | "OnFinishEvent") {
+                            return;
+                        } else if matches!(
                             fname,
                             "ReceiveTick"
                                 | "UpdateTimer"
                                 | "DecrementTime"
                                 | "DecementTime"
-                                | "TimeupEvent"
-                                | "OnFinishEvent"
                                 | "UpdateDateTime"
                         ) {
-                            if !LOGGED_TIMER_BLOCK.swap(true, Ordering::Relaxed) {
-                                log_line(&format!(
-                                    "menu_patch: menu timer frozen (blocked {cname}::{fname})"
-                                ));
+                            let rem = TIMER_GRACE_TICKS.load(Ordering::Acquire);
+                            if rem > 0 {
+                                TIMER_GRACE_TICKS.store(rem - 1, Ordering::Release);
+                            } else {
+                                if !LOGGED_TIMER_BLOCK.swap(true, Ordering::Relaxed) {
+                                    log_line(&format!(
+                                        "menu_patch: menu timer frozen after grace period (blocked {cname}::{fname})"
+                                    ));
+                                }
+                                return;
                             }
-                            return;
+                        }
+                    }
+                } else if cname.starts_with("BP_Seq") || cname.starts_with("Bp_Seq") {
+                    let mut fbuf = [0u8; 64];
+                    if let Some(fname) = read_fname(base, uobject_fname_index(func), &mut fbuf) {
+                        if fname == "OnCreate" {
+                            TIMER_GRACE_TICKS.store(150, Ordering::Release);
                         }
                     }
                 }
