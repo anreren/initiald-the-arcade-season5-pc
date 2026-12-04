@@ -13,6 +13,12 @@ if (Test-Path $TargetDll) {
     Write-Host "dxgi.dll nao encontrado em $RuntimeWin64." -ForegroundColor Yellow
 }
 
+$CollabPak = "$env:LOCALAPPDATA\rea-initiald\runtimes\ta5\App\DAC\WindowsNoEditor\GameProject\Content\Paks\GameProject-WindowsNoEditor_99_P.pak"
+if (Test-Path $CollabPak) {
+    Remove-Item -Path $CollabPak -Force
+    Write-Host "GameProject-WindowsNoEditor_99_P.pak removido." -ForegroundColor Green
+}
+
 $YamlPath = Join-Path $LauncherDir "components\wal\systemprofiles\alls\initial-d-the-arcade-season-5.yaml"
 if (Test-Path $YamlPath) {
     $content = Get-Content -Path $YamlPath -Raw

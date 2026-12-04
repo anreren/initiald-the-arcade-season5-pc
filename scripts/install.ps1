@@ -25,7 +25,7 @@ $TargetDll = Join-Path $RuntimeWin64 "dxgi.dll"
 Write-Host "[2/3] Instalando dxgi.dll em $TargetDll..." -ForegroundColor Cyan
 Copy-Item -Path $BuiltDll -Destination $TargetDll -Force
 
-Write-Host "[3/3] Garantindo URL padrao (porta 80) no perfil do launcher..." -ForegroundColor Cyan
+Write-Host "[3/4] Garantindo URL padrao (porta 80) no perfil do launcher..." -ForegroundColor Cyan
 $YamlPath = Join-Path $LauncherDir "components\wal\systemprofiles\alls\initial-d-the-arcade-season-5.yaml"
 if (Test-Path $YamlPath) {
     $content = Get-Content -Path $YamlPath -Raw
@@ -41,8 +41,17 @@ if (Test-Path $YamlPath) {
     Write-Host "  Aviso: YAML nao encontrado em $YamlPath" -ForegroundColor Yellow
 }
 
+Write-Host "[4/4] Gerando patch de collabs (GameProject-WindowsNoEditor_99_P.pak)..." -ForegroundColor Cyan
+$PakScript = Join-Path $PSScriptRoot "build-collab-pak.py"
+if (Test-Path $PakScript) {
+    python $PakScript
+    if ($LASTEXITCODE -ne 0) { Write-Host "  Aviso: falha ao gerar _99_P.pak (feche o jogo se estiver aberto)." -ForegroundColor Yellow }
+}
+
 Write-Host ""
 Write-Host "IDACS5 PC (Fases 1 + 2) instalado com sucesso!" -ForegroundColor Green
 Write-Host "  - Patches IndRun.dll ativos (#23 + SteerBrake=0%)"
+Write-Host "  - Timer infinito nos menus ativo"
 Write-Host "  - Servidor offline embutido em 127.0.0.1:18310 (hook transparente em 192.168.158.254:80)"
+Write-Host "  - Collabs/Expansion/Special restaurados via GameProject-WindowsNoEditor_99_P.pak"
 Write-Host "  - Configuracao: $env:LOCALAPPDATA\rea-initiald\idac-server.toml"

@@ -185,19 +185,23 @@ impl EventStore {
                 .as_array_mut()
                 .unwrap();
 
-            if cfg.expansion_content_id > 0
-                && !contents
-                    .iter()
-                    .any(|c| c["content_id"].as_u64() == Some(cfg.expansion_content_id as u64))
-            {
-                contents.push(json!({
-                    "content_id": cfg.expansion_content_id,
-                    "general_flag": 0,
-                    "param_1": 0,
-                    "param_2": 0,
-                    "param_3": 0
-                }));
-                changed = true;
+            let required_ids: &[u32] = match cfg.expansion_content_id {
+                3 => &[3],
+                4 => &[4],
+                99 => &[3, 4],
+                _ => &[],
+            };
+            for &cid in required_ids {
+                if !contents.iter().any(|c| c["content_id"].as_u64() == Some(cid as u64)) {
+                    contents.push(json!({
+                        "content_id": cid,
+                        "general_flag": 0,
+                        "param_1": 0,
+                        "param_2": 0,
+                        "param_3": 0
+                    }));
+                    changed = true;
+                }
             }
             (nodes, Value::Array(contents.clone()))
         };
@@ -418,23 +422,45 @@ pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> 
 }
 
 /// Builds Season 5 `expansion_mode_data` for `Boot/GetConfigData` (parser at RVA `0x77abce`).
-/// Season 5 `.pak` ships two complete Expansion Mode collabs:
+/// Season 5 `.pak` (restored via `_99_P.pak`) ships two complete Expansion Mode collabs:
 /// - `content_id = 3`: `03_SOZO` (Kaiji Collab + Chinchirorin, `map_id = 0`)
 /// - `content_id = 4`: `04_TAIKEN` (Touhou/Taiken Collab, `map_id = 0..5`)
+/// Setting `expansion_content_id = 99` enables both simultaneously with all maps unlocked.
 pub fn build_boot_expansion_mode_data(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> Value {
-    if cfg.expansion_content_id == 0 {
-        return json!([]);
+    let mut list = Vec::new();
+    let mut ev_id = 1u32;
+
+    if cfg.expansion_content_id == 3 || cfg.expansion_content_id == 99 {
+        list.push(json!({
+            "expansion_event_id": ev_id,
+            "content_id": 3,
+            "map_id": 0,
+            "start_dt": start_dt,
+            "end_dt": end_dt,
+            "ranking_type": 0,
+            "guest_open_flag": 1,
+            "create_dt": start_dt
+        }));
+        ev_id += 1;
     }
-    json!([{
-        "expansion_event_id": cfg.expansion_content_id,
-        "content_id": cfg.expansion_content_id,
-        "map_id": cfg.expansion_map_id,
-        "start_dt": start_dt,
-        "end_dt": end_dt,
-        "ranking_type": 0,
-        "guest_open_flag": 1,
-        "create_dt": start_dt
-    }])
+
+    if cfg.expansion_content_id == 4 || cfg.expansion_content_id == 99 {
+        for map_id in 0..=5u32 {
+            list.push(json!({
+                "expansion_event_id": ev_id,
+                "content_id": 4,
+                "map_id": map_id,
+                "start_dt": start_dt,
+                "end_dt": end_dt,
+                "ranking_type": 0,
+                "guest_open_flag": 1,
+                "create_dt": start_dt
+            }));
+            ev_id += 1;
+        }
+    }
+
+    Value::Array(list)
 }
 
 /// Builds Season 5 `round_event` for `Boot/GetConfigData` (parser at RVA `0x77ada2`).
