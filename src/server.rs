@@ -188,9 +188,25 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
 
         if category == "boot" && endpoint == "getconfigdata" {
             enrich_config_data(&mut resp, &state.cfg, &version);
+            log_line(&format!(
+                "server: served enriched {path} (theory_open=1.00.00, timerelease={})",
+                state.cfg.timerelease_no
+            ));
         } else if category == "user" && endpoint == "getdata" {
             let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
             enrich_user_data(&mut resp, user_id, &state.cfg, &store);
+            log_line(&format!("server: served enriched {path} for user={user_id}"));
+        } else if endpoint == "getconfigdata" {
+            // Bare /GetConfigData without category prefix (sent before domain_api_game is learned)
+            enrich_config_data(&mut resp, &state.cfg, &version);
+            log_line(&format!(
+                "server: served enriched bare {path} (theory_open=1.00.00, timerelease={})",
+                state.cfg.timerelease_no
+            ));
+        } else if endpoint == "getdata" {
+            let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
+            enrich_user_data(&mut resp, user_id, &state.cfg, &store);
+            log_line(&format!("server: served enriched bare {path} for user={user_id}"));
         }
         resp
     };
@@ -250,6 +266,14 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     obj.insert("status_code".into(), json!("0"));
     obj.insert("domain_api_game".into(), json!(api.clone()));
     obj.insert("domain_matching".into(), json!(format!("{api}initiald-matching/")));
+
+    // Fix PvE (Theory / 公道最速理論) "Unable to select because it is not the latest version."
+    // Season 5 reports device_version "1.00.00" (from amdaemon PowerOn ver=1.00) and asset_version 0,
+    // while wal_alls defaulted theory_open_version to "2.00.00" and asset_version to "1".
+    obj.insert("theory_open_version".into(), json!("1.00.00"));
+    obj.insert("theory_close_version".into(), json!("9.99.99"));
+    obj.insert("asset_version".into(), json!("0"));
+    obj.insert("optional_version".into(), json!("0"));
 
     // Unlock Season 5 time releases & avatar gachas
     obj.insert(
@@ -355,6 +379,9 @@ mod tests {
         });
         enrich_config_data(&mut resp, &cfg, "310");
         assert_eq!(resp["domain_api_game"], "http://127.0.0.1:18310/310/");
+        assert_eq!(resp["theory_open_version"], "1.00.00");
+        assert_eq!(resp["asset_version"], "0");
+        assert_eq!(resp["optional_version"], "0");
         assert_eq!(
             resp["domain_matching"],
             "http://127.0.0.1:18310/310/initiald-matching/"

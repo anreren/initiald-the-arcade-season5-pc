@@ -1,8 +1,8 @@
 [package]
-name = "idac-s5-reimagined"
+name = "initiald-the-arcade-season5-pc"
 version = "0.2.0"
 edition = "2021"
-description = "IDAC Season 5 Reimagined — Native PC patches (IndRun #23 + SteerBrake=0) & Embedded Offline Server"
+description = "IDACS5 PC — Native PC patches (IndRun #23 + SteerBrake=0) & Embedded Offline Server for Initial D THE ARCADE Season 5"
 
 [lib]
 name = "dxgi"

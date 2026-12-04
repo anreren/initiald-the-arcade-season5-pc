@@ -6,14 +6,14 @@ use std::sync::{Mutex, OnceLock};
 
 pub const DEFAULT_SERVER_PORT: u16 = 18310;
 
-pub const DEFAULT_SERVER_TOML: &str = r#"# IDAC Season 5 Reimagined — Offline Server Settings (Phase 2)
+pub const DEFAULT_SERVER_TOML: &str = r#"# IDACS5 PC — Offline Server Settings (Phase 2)
 # Reinicie o jogo apos alterar configuracoes de eventos/time-release.
 
-# Porta local do servidor embutido (usada em WAL_ALLS_TITLE_HOST)
+# Porta local do servidor embutido (usada em WAL_ALLS_TITLE_HOST / WAL_ALLS_TITLE_URI)
 port = 18310
 
 # Nome da loja exibido no jogo e nos times
-store_name = "IDAC S5 Reimagined PC"
+store_name = "IDACS5 PC"
 
 # Time Release do Season 5 (0 = apenas base; valores maiores liberam carros/pistas/gachas)
 timerelease_no = 99
@@ -50,7 +50,7 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             port: DEFAULT_SERVER_PORT,
-            store_name: "IDAC S5 Reimagined PC".into(),
+            store_name: "IDACS5 PC".into(),
             timerelease_no: 99,
             timerelease_avatar_gacha_no: 99,
             enable_stamp_event: true,
@@ -184,7 +184,7 @@ pub fn get_server_config() -> ServerConfig {
 }
 
 pub fn log_line(msg: &str) {
-    let log_path = config_path().with_file_name("idac-reimagined.log");
+    let log_path = config_path().with_file_name("idacs5-pc.log");
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(log_path) {
         use std::io::Write;
         let _ = writeln!(f, "{msg}");

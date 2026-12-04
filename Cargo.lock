@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "idac-s5-reimagined"
+name = "initiald-the-arcade-season5-pc"
 version = "0.2.0"
 dependencies = [
  "serde_json",

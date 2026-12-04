@@ -16,9 +16,10 @@ if (Test-Path $TargetDll) {
 $YamlPath = Join-Path $LauncherDir "components\wal\systemprofiles\alls\initial-d-the-arcade-season-5.yaml"
 if (Test-Path $YamlPath) {
     $content = Get-Content -Path $YamlPath -Raw
-    $restored = $content -replace 'WAL_ALLS_TITLE_HOST:\s*http://127\.0\.0\.1:18310/310/', 'WAL_ALLS_TITLE_HOST: http://192.168.158.254/310/'
+    $restored = $content -replace '(?m)^\s*WAL_ALLS_TITLE_URI:\s*http://127\.0\.0\.1:18310/310/\r?\n', ''
+    $restored = $restored -replace 'WAL_ALLS_TITLE_HOST:\s*http://127\.0\.0\.1:18310/310/', 'WAL_ALLS_TITLE_HOST: http://192.168.158.254/310/'
     if ($restored -ne $content) {
         Set-Content -Path $YamlPath -Value $restored -NoNewline
-        Write-Host "WAL_ALLS_TITLE_HOST restaurado em $YamlPath." -ForegroundColor Green
+        Write-Host "WAL_ALLS_TITLE_HOST/URI restaurados em $YamlPath." -ForegroundColor Green
     }
 }
