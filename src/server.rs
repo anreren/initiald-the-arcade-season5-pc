@@ -415,7 +415,8 @@ mod tests {
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
         assert_eq!(resp["stamp_info"][0]["sheet_set"][0]["sheet_no"], 1);
         assert_eq!(resp["expansion_mode_data"][0]["content_id"], 3);
-        assert_eq!(resp["timetrial_event_data"][0]["timetrial_event_id"], 1);
+        assert_eq!(resp["special_mode_data"]["story_type"], 39);
+        assert_eq!(resp["timetrial_event_data"]["timetrial_event_id"], 1);
         assert_eq!(resp["stamp_info"].as_array().unwrap().len(), 1);
         assert_eq!(resp["battle_gift_event_master"].as_array().unwrap().len(), 1);
         assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);

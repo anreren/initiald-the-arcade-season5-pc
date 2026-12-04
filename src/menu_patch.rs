@@ -37,6 +37,7 @@ type ProcessEventFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void
 static EXE_BASE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PROCESS_EVENT: AtomicUsize = AtomicUsize::new(0);
 static LOGGED_TIMER_BLOCK: AtomicBool = AtomicBool::new(false);
+static TIMER_TRACE_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Reads an ASCII FName from UE4.25+ `FNamePool` without allocating.
 /// Returns `Some(slice)` if the name is valid ASCII and fits in `buf`.
@@ -86,17 +87,26 @@ unsafe extern "C" fn hooked_process_event(
 ) {
     let base = EXE_BASE.load(Ordering::Relaxed);
     if !obj.is_null() && !func.is_null() && base != 0 {
-        let mut fbuf = [0u8; 64];
-        if let Some(fname) = read_fname(base, uobject_fname_index(func), &mut fbuf) {
-            if matches!(
-                fname,
-                "DecrementTime" | "DecementTime" | "TimeupEvent" | "UpdateDateTime"
-            ) {
-                let cls = uobject_class(obj);
-                if !cls.is_null() {
-                    let mut cbuf = [0u8; 64];
-                    if let Some(cname) = read_fname(base, uobject_fname_index(cls), &mut cbuf) {
-                        if cname == "BP_CountDownTimer_C" {
+        let cls = uobject_class(obj);
+        if !cls.is_null() {
+            let mut cbuf = [0u8; 64];
+            if let Some(cname) = read_fname(base, uobject_fname_index(cls), &mut cbuf) {
+                if cname == "BP_CountDownTimer_C" {
+                    let mut fbuf = [0u8; 64];
+                    if let Some(fname) = read_fname(base, uobject_fname_index(func), &mut fbuf) {
+                        if TIMER_TRACE_COUNT.fetch_add(1, Ordering::Relaxed) < 8 {
+                            log_line(&format!("menu_patch: BP_CountDownTimer_C::{fname}"));
+                        }
+                        if matches!(
+                            fname,
+                            "ReceiveTick"
+                                | "UpdateTimer"
+                                | "DecrementTime"
+                                | "DecementTime"
+                                | "TimeupEvent"
+                                | "OnFinishEvent"
+                                | "UpdateDateTime"
+                        ) {
                             if !LOGGED_TIMER_BLOCK.swap(true, Ordering::Relaxed) {
                                 log_line(&format!(
                                     "menu_patch: menu timer frozen (blocked {cname}::{fname})"
