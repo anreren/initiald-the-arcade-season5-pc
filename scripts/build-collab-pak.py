@@ -211,47 +211,20 @@ def main():
     new_index += write_fstring(mount)
     new_index += struct.pack("<I", len(entries))
 
-    dt_story_uasset_entry = None
-    for e in entries:
-        if e[0] == "GameProject/Content/IND/DataTable/Story/Tables/DT_StoryTypeData.uasset":
-            dt_story_uasset_entry = e
-            break
-
     with src_pak.open("rb") as src, out_pak.open("wb") as dst:
-        dt_story_uasset_raw = None
-        if dt_story_uasset_entry is not None:
-            _, pos, _, uncomp_sz, comp_method, _, blocks, _, _, meta_len = dt_story_uasset_entry
-            dt_story_uasset_raw = decompress_entry(src, pos, comp_method, blocks, uncomp_sz, meta_len)
-
         for fname, pos, comp_sz, uncomp_sz, comp_method, sha1, blocks, flags, cbs, meta_len in entries:
             new_pos = dst.tell()
-            if fname == DT_STORY_TYPE_UEXP and dt_story_uasset_raw is not None:
-                raw = decompress_entry(src, pos, comp_method, blocks, uncomp_sz, meta_len)
-                patched = patch_dt_story_type_uexp(raw, dt_story_uasset_raw)
-                p_sha1 = hashlib.sha1(patched).digest()
-                p_len = len(patched)
-                # Write uncompressed Pak v8 entry header (53 bytes) + payload
-                dst.write(struct.pack("<QQQI", 0, p_len, p_len, 0))
-                dst.write(p_sha1)
-                dst.write(struct.pack("<BI", 0, 0))
-                dst.write(patched)
+            src.seek(pos)
+            dst.write(src.read(meta_len + comp_sz))
 
-                new_index += write_fstring(fname)
-                new_index += struct.pack("<QQQI", new_pos, p_len, p_len, 0)
-                new_index += p_sha1
-                new_index += struct.pack("<BI", 0, 0)
-            else:
-                src.seek(pos)
-                dst.write(src.read(meta_len + comp_sz))
-
-                new_index += write_fstring(fname)
-                new_index += struct.pack("<QQQI", new_pos, comp_sz, uncomp_sz, comp_method)
-                new_index += sha1
-                if comp_method != 0:
-                    new_index += struct.pack("<I", len(blocks))
-                    for bs, be in blocks:
-                        new_index += struct.pack("<QQ", bs, be)
-                new_index += struct.pack("<BI", flags, cbs)
+            new_index += write_fstring(fname)
+            new_index += struct.pack("<QQQI", new_pos, comp_sz, uncomp_sz, comp_method)
+            new_index += sha1
+            if comp_method != 0:
+                new_index += struct.pack("<I", len(blocks))
+                for bs, be in blocks:
+                    new_index += struct.pack("<QQ", bs, be)
+            new_index += struct.pack("<BI", flags, cbs)
 
         new_idx_off = dst.tell()
         dst.write(new_index)
