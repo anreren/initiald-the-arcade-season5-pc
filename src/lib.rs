@@ -1,5 +1,6 @@
 //! IDAC Season 5 Reimagined — `dxgi.dll` proxy + native `IndRun.dll` patches + embedded offline server.
 
+pub mod events;
 pub mod indrun;
 pub mod net_hook;
 pub mod proxy;

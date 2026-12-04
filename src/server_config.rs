@@ -24,7 +24,15 @@ timerelease_avatar_gacha_no = 0
 enable_stamp_event = true
 enable_battle_gift_event = true
 enable_round_event = true
+enable_timetrial_event = true
 enable_league_rewards = true
+
+# Expansion Mode Collab (aparece como modo especial no Mode Select!):
+#   0 = Desativado
+#   3 = Kaiji Collab (03_SOZO — Chinchirorin + Mapa + Rivais, map_id = 0)
+#   4 = Touhou / Taiken Collab (04_TAIKEN — 6 Mapas, map_id = 0..5)
+expansion_content_id = 3
+expansion_map_id = 0
 
 # Evento Collabo ativo (EEventCollaboType extraido do Season 5):
 #   0  = Nenhum (Off)
@@ -58,7 +66,10 @@ pub struct ServerConfig {
     pub enable_stamp_event: bool,
     pub enable_battle_gift_event: bool,
     pub enable_round_event: bool,
+    pub enable_timetrial_event: bool,
     pub enable_league_rewards: bool,
+    pub expansion_content_id: u32,
+    pub expansion_map_id: u32,
     pub collabo_id: u32,
     pub sandbox_free_tickets: bool,
 }
@@ -73,7 +84,10 @@ impl Default for ServerConfig {
             enable_stamp_event: true,
             enable_battle_gift_event: true,
             enable_round_event: true,
+            enable_timetrial_event: true,
             enable_league_rewards: true,
+            expansion_content_id: 3, // 03_SOZO (Kaiji Collab)
+            expansion_map_id: 0,
             collabo_id: 12, // MFG_ANIME
             sandbox_free_tickets: false,
         }
@@ -131,9 +145,24 @@ impl ServerConfig {
                         cfg.enable_round_event = b;
                     }
                 }
+                "enable_timetrial_event" => {
+                    if let Some(b) = parse_bool(val) {
+                        cfg.enable_timetrial_event = b;
+                    }
+                }
                 "enable_league_rewards" => {
                     if let Some(b) = parse_bool(val) {
                         cfg.enable_league_rewards = b;
+                    }
+                }
+                "expansion_content_id" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.expansion_content_id = if n == 0 || n == 3 || n == 4 { n } else { 3 };
+                    }
+                }
+                "expansion_map_id" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.expansion_map_id = n.min(5);
                     }
                 }
                 "collabo_id" => {

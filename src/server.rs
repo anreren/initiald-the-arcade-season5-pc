@@ -13,6 +13,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use crate::events::{
+    EventStore, build_boot_expansion_mode_data, build_boot_round_event, build_boot_stamp_info,
+    build_boot_timetrial_event,
+};
 use crate::server_config::{ServerConfig, get_server_config, log_line};
 use crate::teams::TeamStore;
 
@@ -55,6 +59,7 @@ fn discover_wal_idac_port() -> u16 {
 pub fn spawn_offline_server() {
     let cfg = get_server_config();
     let team_store = TeamStore::new(TeamStore::default_path());
+    let event_store = EventStore::new(EventStore::default_path());
     let _ = thread::Builder::new()
         .name("idac-offline-server".into())
         .spawn(move || {
@@ -67,6 +72,7 @@ pub fn spawn_offline_server() {
                     let state = Arc::new(ServerState {
                         cfg,
                         teams: Mutex::new(team_store),
+                        events: Mutex::new(event_store),
                         upstream_port: None,
                     });
                     for stream in listener.incoming().flatten() {
@@ -86,6 +92,7 @@ pub fn spawn_offline_server() {
 pub struct ServerState {
     pub cfg: ServerConfig,
     pub teams: Mutex<TeamStore>,
+    pub events: Mutex<EventStore>,
     /// Explicit upstream port for tests; `None` auto-discovers `wal_alls`.
     pub upstream_port: Option<u16>,
 }
@@ -182,27 +189,25 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
         let mut resp = forward_to_upstream(upstream_port, &path, &raw_headers, &body)
             .unwrap_or_else(|| json!({ "status_code": "0" }));
 
-        if category == "boot" && endpoint == "getconfigdata" {
+        if (category == "boot" && endpoint == "getconfigdata") || endpoint == "getconfigdata" {
             enrich_config_data(&mut resp, &state.cfg, &version);
             log_line(&format!(
-                "server: served enriched {path} (theory_open=1.00.00, timerelease={})",
-                state.cfg.timerelease_no
+                "server: served enriched {path} (theory_open=1.00.00, collabo={}, expansion={})",
+                state.cfg.collabo_id, state.cfg.expansion_content_id
             ));
-        } else if category == "user" && endpoint == "getdata" {
-            let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
-            enrich_user_data(&mut resp, user_id, &state.cfg, &store);
+        } else if (category == "user" && endpoint == "getdata") || endpoint == "getdata" {
+            let team_store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
+            let event_store = state.events.lock().unwrap_or_else(|e| e.into_inner());
+            enrich_user_data(&mut resp, user_id, &state.cfg, &team_store, &event_store);
             log_line(&format!("server: served enriched {path} for user={user_id}"));
-        } else if endpoint == "getconfigdata" {
-            // Bare /GetConfigData without category prefix (sent before domain_api_game is learned)
-            enrich_config_data(&mut resp, &state.cfg, &version);
-            log_line(&format!(
-                "server: served enriched bare {path} (theory_open=1.00.00, timerelease={})",
-                state.cfg.timerelease_no
-            ));
-        } else if endpoint == "getdata" {
-            let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
-            enrich_user_data(&mut resp, user_id, &state.cfg, &store);
-            log_line(&format!("server: served enriched bare {path} for user={user_id}"));
+        } else if endpoint == "updatestampinfo" {
+            let event_store = state.events.lock().unwrap_or_else(|e| e.into_inner());
+            event_store.update_stamp_info(user_id, &req_json);
+            log_line(&format!("server: saved stamp progress for user={user_id}"));
+        } else if endpoint == "updateexpansionmoderesult" {
+            let event_store = state.events.lock().unwrap_or_else(|e| e.into_inner());
+            event_store.update_expansion_result(user_id, &req_json, unix_now());
+            log_line(&format!("server: saved expansion progress for user={user_id}"));
         }
         resp
     };
@@ -290,26 +295,23 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     if cfg.enable_stamp_event {
         obj.insert("play_stamp_enable".into(), json!(1));
         obj.insert("play_stamp_bonus_coin".into(), json!(1));
-        let stamp_id = if cfg.collabo_id > 0 { cfg.collabo_id } else { 1 };
         obj.insert(
             "stamp_info".into(),
-            json!([{
-                "m_stamp_event_id": stamp_id,
-                "select_flag": 1,
-                "stamp_masu": 20,
-                "weekday_bonus": 1,
-                "weekend_bonus": 2,
-                "total_bonus": 1,
-                "day_total_bonus": 1,
-                "store_battle_bonus": 1,
-                "story_bonus": 1,
-                "online_battle_bonus": 1,
-                "timetrial_bonus": 1,
-                "fasteststreetlegaltheory_bonus": 1,
-                "collaboration_bonus": if cfg.collabo_id > 0 { 1 } else { 0 },
-                "start_dt": start_dt,
-                "end_dt": end_dt
-            }]),
+            build_boot_stamp_info(cfg, start_dt, end_dt),
+        );
+    }
+
+    if cfg.expansion_content_id > 0 {
+        obj.insert(
+            "expansion_mode_data".into(),
+            build_boot_expansion_mode_data(cfg, start_dt, end_dt),
+        );
+    }
+
+    if cfg.enable_timetrial_event {
+        obj.insert(
+            "timetrial_event_data".into(),
+            build_boot_timetrial_event(start_dt, end_dt),
         );
     }
 
@@ -325,24 +327,17 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     }
 
     if cfg.enable_round_event {
-        obj.insert(
-            "round_event".into(),
-            json!([{
-                "round_event_id": 1,
-                "round_no": 1,
-                "start_dt": start_dt,
-                "end_dt": end_dt
-            }]),
-        );
+        obj.insert("round_event".into(), build_boot_round_event(start_dt, end_dt));
     }
 }
 
-/// Enriches `User/GetData` with persisted local team info and optional sandbox tickets.
+/// Enriches `User/GetData` with persisted local team, stamp/expansion progress, and optional sandbox tickets.
 pub fn enrich_user_data(
     resp: &mut Value,
     user_id: u64,
     cfg: &ServerConfig,
     team_store: &TeamStore,
+    event_store: &EventStore,
 ) {
     let Some(obj) = resp.as_object_mut() else {
         return;
@@ -351,6 +346,21 @@ pub fn enrich_user_data(
     if let Some(team) = team_store.find_user_team(user_id) {
         let info = team_store.build_team_info_json(&team, &cfg.store_name);
         obj.insert("team_info".into(), info);
+    }
+
+    if cfg.enable_stamp_event && user_id > 0 {
+        obj.insert(
+            "stamp_event_data".into(),
+            event_store.get_user_stamp_data(user_id, cfg),
+        );
+    }
+
+    if cfg.expansion_content_id > 0 && user_id > 0 {
+        let (nodes, contents) = event_store.get_user_expansion_data(user_id, cfg);
+        obj.insert("expansion_mode_data".into(), nodes);
+        obj.insert("expansion_mode_content_data".into(), contents);
+        obj.entry("expansion_mode_ranking_data".to_string())
+            .or_insert_with(|| json!([]));
     }
 
     if cfg.sandbox_free_tickets {
@@ -392,8 +402,10 @@ mod tests {
         );
         assert_eq!(resp["timerelease_no"], 0);
         assert_eq!(resp["collabo_id"], 12);
-        assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 12);
-        assert_eq!(resp["stamp_info"][0]["collaboration_bonus"], 1);
+        assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
+        assert_eq!(resp["stamp_info"][0]["sheet_set"][0]["sheet_no"], 1);
+        assert_eq!(resp["expansion_mode_data"][0]["content_id"], 3);
+        assert_eq!(resp["timetrial_event_data"][0]["timetrial_event_id"], 1);
         assert_eq!(resp["stamp_info"].as_array().unwrap().len(), 1);
         assert_eq!(resp["battle_gift_event_master"].as_array().unwrap().len(), 1);
         assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);
@@ -446,11 +458,13 @@ mod tests {
         let srv_port = srv_listener.local_addr().unwrap().port();
         let uniq = unix_now();
         let teams_file = std::env::temp_dir().join(format!("idac_srv_teams_{uniq}_{srv_port}.json"));
+        let events_file = std::env::temp_dir().join(format!("idac_srv_events_{uniq}_{srv_port}.json"));
         let mut cfg = ServerConfig::default();
         cfg.port = srv_port;
         let state = Arc::new(ServerState {
             cfg,
             teams: Mutex::new(TeamStore::new(teams_file.clone())),
+            events: Mutex::new(EventStore::new(events_file.clone())),
             upstream_port: Some(up_port),
         });
         let st_clone = Arc::clone(&state);
@@ -473,8 +487,8 @@ mod tests {
         .unwrap();
         assert_eq!(resp["timerelease_no"], 0);
         assert_eq!(resp["collabo_id"], 12);
-        assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 12);
-        assert_eq!(resp["stamp_info"][0]["collaboration_bonus"], 1);
+        assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
+        assert_eq!(resp["expansion_mode_data"][0]["content_id"], 3);
         assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);
 
         // 4. Create team -> persisted -> injected into User/GetData
@@ -500,7 +514,10 @@ mod tests {
         .unwrap();
         assert_eq!(user_resp["team_info"]["team_name"], "RED SUNS");
         assert_eq!(user_resp["user_base_data"]["cash"], 500);
+        assert_eq!(user_resp["stamp_event_data"][0]["m_stamp_event_id"], 112);
+        assert_eq!(user_resp["expansion_mode_content_data"][0]["content_id"], 3);
 
         let _ = std::fs::remove_file(teams_file);
+        let _ = std::fs::remove_file(events_file);
     }
 }
