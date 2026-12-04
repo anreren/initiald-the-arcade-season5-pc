@@ -35,28 +35,28 @@ impl MultiplayerMode {
 }
 
 pub const DEFAULT_SERVER_TOML: &str = r#"# IDACS5 PC — Offline & Multiplayer Server Settings
-# Reinicie o jogo apos alterar configuracoes.
+# Restart the game after changing event, collab, or network settings.
 
-# Porta local do servidor embutido (usada em WAL_ALLS_TITLE_HOST / WAL_ALLS_TITLE_URI)
+# Local embedded HTTP server port
 port = 18310
 
-# Nome da loja exibido no jogo e nos times
+# Store name shown in-game and on teams
 store_name = "IDACS5 PC"
 
-# Time Release: mantenha 0 para o jogo usar todas as pistas/carros internos do Season 5
-# (valores != 0 fazem o jogo pedir getTimereleaseData e sobrescrever a lista de pistas!)
+# Time Release: keep at 0 so the game uses all built-in Season 5 courses and cars
+# (non-zero values trigger getTimereleaseData and override the course list)
 timerelease_no = 0
 timerelease_avatar_gacha_no = 0
 
-# Eventos Offline Ativos
+# Active Offline Events
 enable_stamp_event = true
 enable_battle_gift_event = true
 enable_round_event = true
 enable_timetrial_event = true
 enable_league_rewards = true
 
-# Special Mode no Mode Select (0 = desativado por padrao; Story_02..06 ja aparecem no Single Story via _99_P.pak):
-#   0 = Desativado (recomendado)
+# Special Mode in Mode Select (0 = disabled by default; Story_02..06 are in Single Story via _99_P.pak):
+#   0 = Disabled (recommended)
 #   2 = MF Ghost (Story_02)
 #   3 = Bunta Challenge (Story_03)
 #   4 = Touhou Project (Story_04)
@@ -65,16 +65,16 @@ enable_league_rewards = true
 #   7 = Touhou Project 3 (Story_07)
 special_story_type = 0
 
-# Expansion Mode Collab (restaurado via GameProject-WindowsNoEditor_99_P.pak):
-#   0  = Desativado
-#   3  = Kaiji Collab (03_SOZO — Chinchirorin + Mapa, map_id = 0)
-#   4  = Touhou / Taiken Collab (04_TAIKEN — todos os 6 Mapas, map_id = 0..5)
-#   99 = Todos ativos simultaneamente (Kaiji + Touhou/Taiken)
+# Expansion Mode Collab (restored via GameProject-WindowsNoEditor_99_P.pak):
+#   0  = Disabled
+#   3  = Kaiji Collab (03_SOZO — Chinchirorin + Map, map_id = 0)
+#   4  = Touhou / Taiken Collab (04_TAIKEN — all 6 Maps, map_id = 0..5)
+#   99 = Both enabled simultaneously (Kaiji + Touhou/Taiken)
 expansion_content_id = 99
 expansion_map_id = 0
 
-# Evento Collabo ativo (EEventCollaboType extraido do Season 5):
-#   0  = Nenhum (Off)
+# Active Collabo Event (Season 5 EEventCollaboType):
+#   0  = None (Off)
 #   1  = WMN              (Wangan Midnight)
 #   2  = TOHO             (Touhou Project 1)
 #   3  = LIFEGUARD        (Lifeguard)
@@ -85,48 +85,48 @@ expansion_map_id = 0
 #   8  = HOTVERSION       (Hot Version)
 #   9  = TOHO_3           (Touhou Project 3)
 #   10 = PPTP             (Pop Team Epic)
-#   11 = GOTOUBUN         (Quintessential Quintuplets)
+#   11 = GOTOUBUN         (The Quintessential Quintuplets)
 #   12 = MFG_ANIME        (MF Ghost Anime)
 #   13 = KAIJI            (Kaiji)
 #   14 = MAIMAI           (maimai)
 #   15 = DRAGON           (Like a Dragon / Yakuza)
 collabo_id = 12
 
-# Modo Sandbox (false = progressao normal; true = recarrega tickets FT/Dressup/Avatar e Cash)
+# Sandbox Mode (false = normal progression; true = refills Full-Tune/Dress-Up/Avatar tickets & Cash)
 sandbox_free_tickets = false
 
-# === Fase 3: Multiplayer (Radmin VPN / LAN) ===
-# Use scripts\multiplayer-setup.ps1 para configurar facilmente Solo / Host / Client!
+# === Phase 3: Multiplayer (Radmin VPN / LAN) ===
+# Use idacs5-launcher.exe or scripts\multiplayer-setup.ps1 to configure Solo / Host / Client.
 #
-# Modo de Matchmaking Online PvP:
-#   "offline" = Solo (padrao)
-#   "host"    = Este PC hospeda o Matchmaking HTTP (porta 18310) + Relay UDP (porta 18311)
-#   "client"  = Conecta ao Host via Radmin VPN / LAN mantendo seu save 100% local
+# Online PvP Matchmaking Mode:
+#   "offline" = Solo (default)
+#   "host"    = This PC hosts HTTP Matchmaking (port 18310) + UDP Relay (port 18311)
+#   "client"  = Connects to Host over Radmin VPN / LAN while keeping your save 100% local
 multiplayer_mode = "offline"
 
-# IP do Host na rede Radmin VPN / LAN (ex: "26.12.34.56")
-# No Host: coloque seu IP do Radmin VPN (ou deixe vazio para auto-detectar)
-# No Client: coloque o IP do Radmin VPN do Host
+# Host IP on Radmin VPN / LAN (e.g. "26.12.34.56")
+# On Host: set your Radmin VPN IP (or leave blank to auto-detect)
+# On Client: set the Host's Radmin VPN IP
 host_ip = ""
 
-# Porta HTTP do Matchmaking no Host (padrao: 18310)
+# Host HTTP Matchmaking port (default: 18310)
 matching_port = 18310
 
-# Porta UDP do Relay P2P/Fallback no Host (padrao: 18311)
+# Host UDP Relay P2P/Fallback port (default: 18311)
 relay_port = 18311
 
-# Jogadores necessarios para formar sala no Matchmaking (2 = 1v1, 4 = 4P)
+# Players required to form a matchmaking room (2 = 1v1, 4 = 4P)
 matching_players = 2
 
-# Tolerancia maxima de ping em ms no Online PvP (original do arcade: 200ms; padrao PC: 2000ms)
+# Maximum tolerated ping in ms for Online PvP (arcade default: 200ms; PC default: 2000ms)
 max_ping_ms = 2000
 
-# VS na mesma "cabine" (InStore PvP / 店内バトル — 2 a 4 PCs na mesma rede/Radmin):
-#   0 = Desativado (Single Seat)
-#   1 = Cabine 1 (Host da cabine)
-#   2 = Cabine 2 (Client)
-#   3 = Cabine 3 (Client)
-#   4 = Cabine 4 (Client)
+# In-Store PvP ("Same Cabinet" VS / 店内バトル — 2 to 4 PCs on the same LAN/Radmin):
+#   0 = Disabled (Single Seat)
+#   1 = Cabinet 1 (Host)
+#   2 = Cabinet 2 (Client)
+#   3 = Cabinet 3 (Client)
+#   4 = Cabinet 4 (Client)
 cabinet_seat = 0
 "#;
 
@@ -330,12 +330,12 @@ impl ServerConfig {
         let host_escaped = self.host_ip.replace('"', "");
         format!(
             "# IDACS5 PC — Offline & Multiplayer Server Settings\n\
-             # Gerenciado pelo IDACS5 PC Launcher (ou edicao manual).\n\n\
+             # Managed by IDACS5 PC Launcher (or manual edit).\n\n\
              port = {}\n\
              store_name = \"{}\"\n\
              timerelease_no = {}\n\
              timerelease_avatar_gacha_no = {}\n\n\
-             # Eventos Offline Ativos\n\
+             # Active Offline Events\n\
              enable_stamp_event = {}\n\
              enable_battle_gift_event = {}\n\
              enable_round_event = {}\n\
@@ -346,7 +346,7 @@ impl ServerConfig {
              expansion_map_id = {}\n\
              collabo_id = {}\n\
              sandbox_free_tickets = {}\n\n\
-             # Fase 3: Multiplayer (Radmin VPN / LAN)\n\
+             # Phase 3: Multiplayer (Radmin VPN / LAN)\n\
              multiplayer_mode = \"{}\"\n\
              host_ip = \"{}\"\n\
              matching_port = {}\n\

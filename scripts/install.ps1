@@ -7,25 +7,31 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 
 if (-not (Test-Path $RuntimeWin64)) {
-    throw "Pasta Win64 do runtime nao encontrada em: $RuntimeWin64. Abra o Season 5 uma vez pelo launcher primeiro."
+    throw "Runtime Win64 directory not found at: $RuntimeWin64. Launch Season 5 once via InitialDLauncher first."
 }
 
-Write-Host "[1/3] Compilando IDACS5 PC (dxgi.dll) em release..." -ForegroundColor Cyan
+Write-Host "[1/5] Building IDACS5 PC (dxgi.dll) in release mode..." -ForegroundColor Cyan
 Push-Location $RepoRoot
 try {
-    cargo build --release
-    if ($LASTEXITCODE -ne 0) { throw "cargo build --release falhou." }
+    cargo build --release --lib
+    if ($LASTEXITCODE -ne 0) { throw "cargo build --release --lib failed." }
+    Write-Host "[2/5] Building IDACS5 PC Launcher (idacs5-launcher.exe) in release mode..." -ForegroundColor Cyan
+    cargo build --release --bin idacs5-launcher --features launcher
+    if ($LASTEXITCODE -ne 0) { throw "cargo build --release --bin idacs5-launcher failed." }
 } finally {
     Pop-Location
 }
 
 $BuiltDll = Join-Path $RepoRoot "target\release\dxgi.dll"
 $TargetDll = Join-Path $RuntimeWin64 "dxgi.dll"
+$BuiltLauncher = Join-Path $RepoRoot "target\release\idacs5-launcher.exe"
+$TargetLauncher = Join-Path $RepoRoot "idacs5-launcher.exe"
 
-Write-Host "[2/3] Instalando dxgi.dll em $TargetDll..." -ForegroundColor Cyan
+Write-Host "[3/5] Installing dxgi.dll -> $TargetDll..." -ForegroundColor Cyan
 Copy-Item -Path $BuiltDll -Destination $TargetDll -Force
+Copy-Item -Path $BuiltLauncher -Destination $TargetLauncher -Force
 
-Write-Host "[3/4] Garantindo URL padrao (porta 80) no perfil do launcher..." -ForegroundColor Cyan
+Write-Host "[4/5] Verifying default port-80 URL in launcher systemprofile..." -ForegroundColor Cyan
 $YamlPath = Join-Path $LauncherDir "components\wal\systemprofiles\alls\initial-d-the-arcade-season-5.yaml"
 if (Test-Path $YamlPath) {
     $content = Get-Content -Path $YamlPath -Raw
@@ -33,25 +39,26 @@ if (Test-Path $YamlPath) {
     $updated = $updated -replace 'WAL_ALLS_TITLE_HOST:\s*http://127\.0\.0\.1:18310/310/', 'WAL_ALLS_TITLE_HOST: http://192.168.158.254/310/'
     if ($updated -ne $content) {
         Set-Content -Path $YamlPath -Value $updated -NoNewline
-        Write-Host "  Restaurado: $YamlPath (roteamento feito em memoria via WS2_32 IAT hook)" -ForegroundColor Green
+        Write-Host "  Restored: $YamlPath (routing handled in-memory via WS2_32 IAT hook)" -ForegroundColor Green
     } else {
-        Write-Host "  Perfil padrao OK: $YamlPath" -ForegroundColor Green
+        Write-Host "  Default profile OK: $YamlPath" -ForegroundColor Green
     }
 } else {
-    Write-Host "  Aviso: YAML nao encontrado em $YamlPath" -ForegroundColor Yellow
+    Write-Host "  Warning: YAML not found at $YamlPath" -ForegroundColor Yellow
 }
 
-Write-Host "[4/4] Gerando patch de collabs (GameProject-WindowsNoEditor_99_P.pak)..." -ForegroundColor Cyan
+Write-Host "[5/5] Building collab restoration pak (GameProject-WindowsNoEditor_99_P.pak)..." -ForegroundColor Cyan
 $PakScript = Join-Path $PSScriptRoot "build-collab-pak.py"
 if (Test-Path $PakScript) {
     python $PakScript
-    if ($LASTEXITCODE -ne 0) { Write-Host "  Aviso: falha ao gerar _99_P.pak (feche o jogo se estiver aberto)." -ForegroundColor Yellow }
+    if ($LASTEXITCODE -ne 0) { Write-Host "  Warning: failed to generate _99_P.pak (close the game if it is running)." -ForegroundColor Yellow }
 }
 
 Write-Host ""
-Write-Host "IDACS5 PC (Fases 1 + 2) instalado com sucesso!" -ForegroundColor Green
-Write-Host "  - Patches IndRun.dll ativos (#23 + SteerBrake=0%)"
-Write-Host "  - Timer infinito nos menus ativo"
-Write-Host "  - Servidor offline embutido em 127.0.0.1:18310 (hook transparente em 192.168.158.254:80)"
-Write-Host "  - Collabs/Expansion/Special restaurados via GameProject-WindowsNoEditor_99_P.pak"
-Write-Host "  - Configuracao: $env:LOCALAPPDATA\rea-initiald\idac-server.toml"
+Write-Host "IDACS5 PC installed successfully!" -ForegroundColor Green
+Write-Host "  - Native IndRun.dll patches active (Issue #23 + SteerBrake=0%)"
+Write-Host "  - Infinite menu countdown timer active"
+Write-Host "  - Embedded offline & matchmaking server on 127.0.0.1:18310 (transparent WS2_32 hook)"
+Write-Host "  - Collab Expansion & Story modes restored via GameProject-WindowsNoEditor_99_P.pak"
+Write-Host "  - Native Launcher ready: $TargetLauncher"
+Write-Host "  - Server config: $env:LOCALAPPDATA\rea-initiald\idac-server.toml"

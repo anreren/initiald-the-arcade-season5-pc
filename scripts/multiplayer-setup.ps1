@@ -1,17 +1,17 @@
 ﻿<#
 .SYNOPSIS
-    Configures IDACS5 PC Phase 3 Multiplayer (Radmin VPN / LAN Matchmaking + In-Store PvP "VS na mesma cabine").
+    Configures IDACS5 PC Phase 3 Multiplayer (Radmin VPN / LAN Matchmaking + Same-Cabinet In-Store PvP).
 .EXAMPLE
-    # Host (PC 1 - hospeda Matchmaking Online + Relay UDP + Cabine 1 para InStore PvP):
+    # Host (PC 1 - hosts Online Matchmaking + UDP Relay + Cabinet 1 for In-Store PvP):
     .\scripts\multiplayer-setup.ps1 -Mode host
 
-    # Host com IP do Radmin explicito:
+    # Host with explicit Radmin VPN IP:
     .\scripts\multiplayer-setup.ps1 -Mode host -HostIp 26.12.34.56
 
-    # Client (PC 2 - conecta no Host para Matchmaking Online + Cabine 2 para InStore PvP):
+    # Client (PC 2 - connects to Host for Online Matchmaking + Cabinet 2 for In-Store PvP):
     .\scripts\multiplayer-setup.ps1 -Mode client -HostIp 26.12.34.56 -Seat 2
 
-    # Voltar para Solo / Offline:
+    # Switch back to Solo / Offline:
     .\scripts\multiplayer-setup.ps1 -Mode solo
 #>
 [CmdletBinding()]
@@ -40,7 +40,6 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Auto-select default seat per mode if not explicitly provided
 if ($Seat -lt 0) {
     $Seat = switch ($Mode) {
         "solo"   { 0 }
@@ -49,7 +48,6 @@ if ($Seat -lt 0) {
     }
 }
 
-# Auto-detect Radmin VPN IP (26.x.x.x) or local IPv4 for Host mode if -HostIp omitted
 if ($Mode -eq "host" -and [string]::IsNullOrWhiteSpace($HostIp)) {
     $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         Where-Object { $_.IPAddress -ne "127.0.0.1" -and $_.IPAddress -notlike "169.254.*" }
@@ -67,7 +65,7 @@ if ($Mode -eq "host" -and [string]::IsNullOrWhiteSpace($HostIp)) {
 }
 
 if ($Mode -eq "client" -and [string]::IsNullOrWhiteSpace($HostIp)) {
-    throw "No modo 'client', informe -HostIp <IP do Radmin VPN ou LAN do Host> (ex: -HostIp 26.12.34.56)."
+    throw "In 'client' mode, specify -HostIp <Host Radmin VPN or LAN IP> (e.g. -HostIp 26.12.34.56)."
 }
 
 # 1. Update %LOCALAPPDATA%\rea-initiald\idac-server.toml
@@ -123,7 +121,7 @@ env:
     Write-Host "[OK] Configured AMDaemon Seat $Seat (DIPSW=$($s.dipsw), HOST=192.168.158.$($s.host)) in $userProfileYaml" -ForegroundColor Green
 }
 
-# 3. Configure XeLanConfigTA.ini (non-destructive override loaded by XeLanConfig.ini for InStore PvP)
+# 3. Configure XeLanConfigTA.ini (non-destructive override loaded by XeLanConfig.ini for In-Store PvP)
 $xelanDir = Join-Path $GameRoot "App\DAC\WindowsNoEditor\GameProject\Plugins\XeLan\Content"
 $xelanTaPath = Join-Path $xelanDir "XeLanConfigTA.ini"
 
@@ -158,10 +156,10 @@ Write-Host "=== IDACS5 PC Multiplayer Summary ===" -ForegroundColor Cyan
 Write-Host "  Mode             : $Mode"
 Write-Host "  Host IP          : $(if ($HostIp) { $HostIp } else { '(local)' })"
 Write-Host "  Online Matching  : TCP $MatchingPort + UDP Relay $RelayPort ($Players players, max ping ${MaxPingMs}ms)"
-Write-Host "  InStore PvP Seat : $Seat (UDP 32410, 32411, 32420)"
+Write-Host "  In-Store PvP Seat: $Seat (UDP 32410, 32411, 32420)"
 if ($Mode -eq "host") {
     Write-Host ""
-    Write-Host "  [Dica Firewall] Se o Windows Firewall bloquear seus amigos no Radmin, rode como Admin:" -ForegroundColor Yellow
+    Write-Host "  [Firewall Tip] If Windows Firewall blocks peers on Radmin VPN, run as Admin:" -ForegroundColor Yellow
     Write-Host "    New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer TCP' -Direction Inbound -Protocol TCP -LocalPort $MatchingPort -Action Allow"
     Write-Host "    New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer UDP' -Direction Inbound -Protocol UDP -LocalPort $RelayPort,32410,32411,32420 -Action Allow"
 }

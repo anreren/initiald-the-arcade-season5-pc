@@ -61,10 +61,10 @@ impl AaMethod {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Desligado (Off)",
-            Self::Fxaa => "FXAA (Leve)",
-            Self::Taa => "TAA (Padrao UE4)",
-            Self::Msaa => "MSAA (Nitido)",
+            Self::Off => "Off",
+            Self::Fxaa => "FXAA (Fast)",
+            Self::Taa => "TAA (UE4 Default)",
+            Self::Msaa => "MSAA (Sharp)",
         }
     }
 }
@@ -147,7 +147,7 @@ impl GraphicsConfig {
     pub fn apply_preset(&mut self, level: u8) {
         match level {
             0 => {
-                // Baixo
+                // Low
                 self.resolution_scale = 85;
                 self.view_distance = 0;
                 self.anti_aliasing = 0;
@@ -166,7 +166,7 @@ impl GraphicsConfig {
                 self.lens_flare = 0;
             }
             1 => {
-                // Medio
+                // Medium
                 self.resolution_scale = 100;
                 self.view_distance = 1;
                 self.anti_aliasing = 1;
@@ -185,7 +185,7 @@ impl GraphicsConfig {
                 self.lens_flare = 0;
             }
             2 => {
-                // Alto
+                // High
                 self.resolution_scale = 100;
                 self.view_distance = 2;
                 self.anti_aliasing = 2;
@@ -204,7 +204,7 @@ impl GraphicsConfig {
                 self.lens_flare = 1;
             }
             3 => {
-                // Epico (Padrao Arcade+)
+                // Epic (Arcade+ Default)
                 self.resolution_scale = 100;
                 self.view_distance = 3;
                 self.anti_aliasing = 3;
@@ -597,36 +597,36 @@ pub fn save_all_configs(
     paths: &LauncherPaths,
 ) -> Result<(), String> {
     gfx.save_to(&paths.launcher_toml)
-        .map_err(|e| format!("Falha ao salvar idacs5-launcher.toml: {e}"))?;
+        .map_err(|e| format!("Failed to save idacs5-launcher.toml: {e}"))?;
     srv.save_to(&paths.server_toml)
-        .map_err(|e| format!("Falha ao salvar idac-server.toml: {e}"))?;
+        .map_err(|e| format!("Failed to save idac-server.toml: {e}"))?;
 
     // UE4 GameUserSettings.ini & Engine.ini
     fs::create_dir_all(&paths.ue4_config_dir)
-        .map_err(|e| format!("Falha ao criar pasta Config UE4: {e}"))?;
+        .map_err(|e| format!("Failed to create UE4 Config directory: {e}"))?;
     let gus_path = paths.ue4_config_dir.join("GameUserSettings.ini");
     fs::write(&gus_path, gfx.build_game_user_settings_ini())
-        .map_err(|e| format!("Falha ao salvar GameUserSettings.ini: {e}"))?;
+        .map_err(|e| format!("Failed to save GameUserSettings.ini: {e}"))?;
 
     let eng_path = paths.ue4_config_dir.join("Engine.ini");
     let existing_eng = fs::read_to_string(&eng_path).unwrap_or_default();
     fs::write(&eng_path, gfx.merge_engine_ini(&existing_eng))
-        .map_err(|e| format!("Falha ao salvar Engine.ini: {e}"))?;
+        .map_err(|e| format!("Failed to save Engine.ini: {e}"))?;
 
     // WAL userprofile YAML
     if let Some(parent) = paths.wal_userprofile_yaml.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("Falha ao criar pasta userprofiles: {e}"))?;
+            .map_err(|e| format!("Failed to create userprofiles directory: {e}"))?;
     }
     fs::write(&paths.wal_userprofile_yaml, build_wal_userprofile_yaml(gfx, srv))
-        .map_err(|e| format!("Falha ao salvar userprofile YAML: {e}"))?;
+        .map_err(|e| format!("Failed to save userprofile YAML: {e}"))?;
 
     // XeLanConfigTA.ini (non-destructive InStore PvP override)
     if let Some(ini) = build_xelan_ta_ini(srv) {
         if let Some(parent) = paths.xelan_ta_ini.parent() {
             if parent.exists() {
                 fs::write(&paths.xelan_ta_ini, ini)
-                    .map_err(|e| format!("Falha ao salvar XeLanConfigTA.ini: {e}"))?;
+                    .map_err(|e| format!("Failed to save XeLanConfigTA.ini: {e}"))?;
             }
         }
     } else if paths.xelan_ta_ini.exists() {
@@ -649,18 +649,18 @@ pub fn launch_game(gfx: &GraphicsConfig, paths: &LauncherPaths) -> Result<(), St
             .arg("--render")
             .arg(&render)
             .spawn()
-            .map_err(|e| format!("Falha ao iniciar o jogo via initiald-launcher.exe: {e}"))?;
+            .map_err(|e| format!("Failed to launch game via initiald-launcher.exe: {e}"))?;
         return Ok(());
     }
     if !paths.arcade_launcher_exe.exists() {
         return Err(format!(
-            "initiald-launcher.exe / arcade-launcher.exe nao encontrado em {}",
+            "initiald-launcher.exe / arcade-launcher.exe not found at {}",
             paths.initiald_launcher_exe.display()
         ));
     }
     if !paths.runtime_dir.exists() {
         return Err(format!(
-            "Pasta runtime nao encontrada em {}",
+            "Runtime directory not found at {}",
             paths.runtime_dir.display()
         ));
     }
@@ -672,7 +672,7 @@ pub fn launch_game(gfx: &GraphicsConfig, paths: &LauncherPaths) -> Result<(), St
         .arg("--profile")
         .arg(&paths.wal_userprofile_yaml)
         .spawn()
-        .map_err(|e| format!("Falha ao iniciar o jogo: {e}"))?;
+        .map_err(|e| format!("Failed to launch game: {e}"))?;
     Ok(())
 }
 
@@ -688,7 +688,7 @@ pub fn open_firewall_ports(matching_port: u16, relay_port: u16) -> Result<(), St
     Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &wrapper])
         .spawn()
-        .map_err(|e| format!("Falha ao abrir UAC do Firewall: {e}"))?;
+        .map_err(|e| format!("Failed to open Firewall UAC prompt: {e}"))?;
     Ok(())
 }
 
@@ -699,7 +699,7 @@ pub fn detect_radmin_or_lan_ip() -> String {
 
 /// Friendly names for all 16 Season 5 `EEventCollaboType` entries (`collabo_id = 0..15`).
 pub const COLLABO_OPTIONS: &[(u32, &str)] = &[
-    (0, "0 - Nenhum (Off)"),
+    (0, "0 - None (Off)"),
     (1, "1 - Wangan Midnight (WMN)"),
     (2, "2 - Touhou Project 1"),
     (3, "3 - Lifeguard"),
@@ -710,7 +710,7 @@ pub const COLLABO_OPTIONS: &[(u32, &str)] = &[
     (8, "8 - Hot Version"),
     (9, "9 - Touhou Project 3"),
     (10, "10 - Pop Team Epic"),
-    (11, "11 - Quintessential Quintuplets"),
+    (11, "11 - The Quintessential Quintuplets"),
     (12, "12 - MF Ghost (Anime)"),
     (13, "13 - Kaiji"),
     (14, "14 - maimai"),
@@ -718,14 +718,14 @@ pub const COLLABO_OPTIONS: &[(u32, &str)] = &[
 ];
 
 pub const EXPANSION_OPTIONS: &[(u32, &str)] = &[
-    (99, "Ambos (Kaiji + Touhou/Taiken) [Recomendado]"),
-    (3, "Somente Kaiji (03_SOZO)"),
-    (4, "Somente Touhou / Taiken (04_TAIKEN)"),
-    (0, "Desativado"),
+    (99, "Both (Kaiji + Touhou/Taiken) [Recommended]"),
+    (3, "Kaiji Only (03_SOZO)"),
+    (4, "Touhou / Taiken Only (04_TAIKEN)"),
+    (0, "Disabled"),
 ];
 
 pub const SPECIAL_STORY_OPTIONS: &[(u32, &str)] = &[
-    (0, "Desativado (Story_02..06 ja no Single Story)"),
+    (0, "Disabled (Story_02..06 already in Single Story)"),
     (2, "2 - MF Ghost (Story_02)"),
     (3, "3 - Bunta Challenge (Story_03)"),
     (4, "4 - Touhou Project (Story_04)"),
