@@ -1,6 +1,7 @@
 //! IDAC Season 5 Reimagined — `dxgi.dll` proxy + native `IndRun.dll` patches + embedded offline server.
 
 pub mod indrun;
+pub mod net_hook;
 pub mod proxy;
 pub mod server;
 pub mod server_config;
@@ -27,7 +28,9 @@ pub unsafe extern "system" fn DllMain(
             .name("idac-reimagined-init".into())
             .spawn(|| {
                 indrun::spawn_indrun_patch_thread();
+                let port = server_config::get_server_config().port;
                 server::spawn_offline_server();
+                net_hook::spawn_connect_hook_thread(port);
             });
     }
     TRUE

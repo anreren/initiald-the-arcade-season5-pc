@@ -1,4 +1,4 @@
-//! Configuration for the embedded Phase 2 offline server (`idac-server.toml`).
+//! Configuration for the embedded IDACS5 PC offline server (`idac-server.toml`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,8 +6,8 @@ use std::sync::{Mutex, OnceLock};
 
 pub const DEFAULT_SERVER_PORT: u16 = 18310;
 
-pub const DEFAULT_SERVER_TOML: &str = r#"# IDACS5 PC — Offline Server Settings (Phase 2)
-# Reinicie o jogo apos alterar configuracoes de eventos/time-release.
+pub const DEFAULT_SERVER_TOML: &str = r#"# IDACS5 PC — Offline Server Settings
+# Reinicie o jogo apos alterar configuracoes de eventos/collab.
 
 # Porta local do servidor embutido (usada em WAL_ALLS_TITLE_HOST / WAL_ALLS_TITLE_URI)
 port = 18310
@@ -15,9 +15,10 @@ port = 18310
 # Nome da loja exibido no jogo e nos times
 store_name = "IDACS5 PC"
 
-# Time Release do Season 5 (0 = apenas base; valores maiores liberam carros/pistas/gachas)
-timerelease_no = 99
-timerelease_avatar_gacha_no = 99
+# Time Release: mantenha 0 para o jogo usar todas as pistas/carros internos do Season 5
+# (valores != 0 fazem o jogo pedir getTimereleaseData e sobrescrever a lista de pistas!)
+timerelease_no = 0
+timerelease_avatar_gacha_no = 0
 
 # Eventos Offline Ativos
 enable_stamp_event = true
@@ -25,8 +26,24 @@ enable_battle_gift_event = true
 enable_round_event = true
 enable_league_rewards = true
 
-# Evento Collabo (0 = desligado; ex.: 1..30 conforme eventos presentes no Season 5)
-collabo_id = 0
+# Evento Collabo ativo (EEventCollaboType extraido do Season 5):
+#   0  = Nenhum (Off)
+#   1  = WMN              (Wangan Midnight)
+#   2  = TOHO             (Touhou Project 1)
+#   3  = LIFEGUARD        (Lifeguard)
+#   4  = MFG              (MF Ghost Manga)
+#   5  = ANNIVERSARY_20TH (Initial D 20th Anniversary)
+#   6  = TOHO_2           (Touhou Project 2)
+#   7  = DIVA             (Hatsune Miku Project DIVA)
+#   8  = HOTVERSION       (Hot Version)
+#   9  = TOHO_3           (Touhou Project 3)
+#   10 = PPTP             (Pop Team Epic)
+#   11 = GOTOUBUN         (Quintessential Quintuplets)
+#   12 = MFG_ANIME        (MF Ghost Anime)
+#   13 = KAIJI            (Kaiji)
+#   14 = MAIMAI           (maimai)
+#   15 = DRAGON           (Like a Dragon / Yakuza)
+collabo_id = 12
 
 # Modo Sandbox (false = progressao normal; true = recarrega tickets FT/Dressup/Avatar e Cash)
 sandbox_free_tickets = false
@@ -51,13 +68,13 @@ impl Default for ServerConfig {
         Self {
             port: DEFAULT_SERVER_PORT,
             store_name: "IDACS5 PC".into(),
-            timerelease_no: 99,
-            timerelease_avatar_gacha_no: 99,
+            timerelease_no: 0,
+            timerelease_avatar_gacha_no: 0,
             enable_stamp_event: true,
             enable_battle_gift_event: true,
             enable_round_event: true,
             enable_league_rewards: true,
-            collabo_id: 0,
+            collabo_id: 12, // MFG_ANIME
             sandbox_free_tickets: false,
         }
     }
@@ -121,7 +138,7 @@ impl ServerConfig {
                 }
                 "collabo_id" => {
                     if let Ok(n) = val.parse::<u32>() {
-                        cfg.collabo_id = n;
+                        cfg.collabo_id = n.min(15);
                     }
                 }
                 "sandbox_free_tickets" => {
@@ -199,7 +216,8 @@ mod tests {
     fn parses_default_server_toml() {
         let cfg = ServerConfig::parse_toml(DEFAULT_SERVER_TOML);
         assert_eq!(cfg.port, 18310);
-        assert_eq!(cfg.timerelease_no, 99);
+        assert_eq!(cfg.timerelease_no, 0);
+        assert_eq!(cfg.collabo_id, 12);
         assert!(cfg.enable_stamp_event);
         assert!(cfg.enable_battle_gift_event);
         assert!(cfg.enable_round_event);

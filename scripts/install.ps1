@@ -25,21 +25,17 @@ $TargetDll = Join-Path $RuntimeWin64 "dxgi.dll"
 Write-Host "[2/3] Instalando dxgi.dll em $TargetDll..." -ForegroundColor Cyan
 Copy-Item -Path $BuiltDll -Destination $TargetDll -Force
 
-Write-Host "[3/3] Configurando WAL_ALLS_TITLE_HOST e WAL_ALLS_TITLE_URI para 127.0.0.1:18310..." -ForegroundColor Cyan
+Write-Host "[3/3] Garantindo URL padrao (porta 80) no perfil do launcher..." -ForegroundColor Cyan
 $YamlPath = Join-Path $LauncherDir "components\wal\systemprofiles\alls\initial-d-the-arcade-season-5.yaml"
 if (Test-Path $YamlPath) {
     $content = Get-Content -Path $YamlPath -Raw
-    $updated = $content -replace 'WAL_ALLS_TITLE_HOST:\s*http://192\.168\.158\.254/310/', 'WAL_ALLS_TITLE_HOST: http://127.0.0.1:18310/310/'
-    if ($updated -notmatch 'WAL_ALLS_TITLE_URI:') {
-        $updated = $updated -replace '(WAL_ALLS_TITLE_HOST:\s*http://127\.0\.0\.1:18310/310/)', "`$1`r`n  WAL_ALLS_TITLE_URI: http://127.0.0.1:18310/310/"
-    } else {
-        $updated = $updated -replace 'WAL_ALLS_TITLE_URI:\s*\S+', 'WAL_ALLS_TITLE_URI: http://127.0.0.1:18310/310/'
-    }
+    $updated = $content -replace '(?m)^\s*WAL_ALLS_TITLE_URI:\s*http://127\.0\.0\.1:18310/310/\r?\n', ''
+    $updated = $updated -replace 'WAL_ALLS_TITLE_HOST:\s*http://127\.0\.0\.1:18310/310/', 'WAL_ALLS_TITLE_HOST: http://192.168.158.254/310/'
     if ($updated -ne $content) {
         Set-Content -Path $YamlPath -Value $updated -NoNewline
-        Write-Host "  Atualizado: $YamlPath" -ForegroundColor Green
+        Write-Host "  Restaurado: $YamlPath (roteamento feito em memoria via WS2_32 IAT hook)" -ForegroundColor Green
     } else {
-        Write-Host "  Ja configurado em: $YamlPath" -ForegroundColor Yellow
+        Write-Host "  Perfil padrao OK: $YamlPath" -ForegroundColor Green
     }
 } else {
     Write-Host "  Aviso: YAML nao encontrado em $YamlPath" -ForegroundColor Yellow
@@ -48,5 +44,5 @@ if (Test-Path $YamlPath) {
 Write-Host ""
 Write-Host "IDACS5 PC (Fases 1 + 2) instalado com sucesso!" -ForegroundColor Green
 Write-Host "  - Patches IndRun.dll ativos (#23 + SteerBrake=0%)"
-Write-Host "  - Servidor offline embutido em http://127.0.0.1:18310/310/ (PvE Theory desbloqueado, eventos + times)"
+Write-Host "  - Servidor offline embutido em 127.0.0.1:18310 (hook transparente em 192.168.158.254:80)"
 Write-Host "  - Configuracao: $env:LOCALAPPDATA\rea-initiald\idac-server.toml"

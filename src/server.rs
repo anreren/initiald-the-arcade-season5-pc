@@ -261,7 +261,7 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     let now = unix_now();
     let start_dt = now.saturating_sub(86400);
     let end_dt = now.saturating_add(86400 * 365);
-    let api = format!("http://127.0.0.1:{}/{version}/", cfg.port);
+    let api = format!("http://192.168.158.254/{version}/");
 
     obj.insert("status_code".into(), json!("0"));
     obj.insert("domain_api_game".into(), json!(api.clone()));
@@ -296,13 +296,25 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     if cfg.enable_stamp_event {
         obj.insert("play_stamp_enable".into(), json!(1));
         obj.insert("play_stamp_bonus_coin".into(), json!(1));
+        let stamp_id = if cfg.collabo_id > 0 { cfg.collabo_id } else { 1 };
         obj.insert(
             "stamp_info".into(),
             json!([{
-                "stamp_event_id": 1,
+                "m_stamp_event_id": stamp_id,
+                "select_flag": 1,
+                "stamp_masu": 20,
+                "weekday_bonus": 1,
+                "weekend_bonus": 2,
+                "total_bonus": 1,
+                "day_total_bonus": 1,
+                "store_battle_bonus": 1,
+                "story_bonus": 1,
+                "online_battle_bonus": 1,
+                "timetrial_bonus": 1,
+                "fasteststreetlegaltheory_bonus": 1,
+                "collaboration_bonus": if cfg.collabo_id > 0 { 1 } else { 0 },
                 "start_dt": start_dt,
-                "end_dt": end_dt,
-                "stamp_count_max": 20
+                "end_dt": end_dt
             }]),
         );
     }
@@ -378,15 +390,18 @@ mod tests {
             "round_event": []
         });
         enrich_config_data(&mut resp, &cfg, "310");
-        assert_eq!(resp["domain_api_game"], "http://127.0.0.1:18310/310/");
+        assert_eq!(resp["domain_api_game"], "http://192.168.158.254/310/");
         assert_eq!(resp["theory_open_version"], "1.00.00");
         assert_eq!(resp["asset_version"], "0");
         assert_eq!(resp["optional_version"], "0");
         assert_eq!(
             resp["domain_matching"],
-            "http://127.0.0.1:18310/310/initiald-matching/"
+            "http://192.168.158.254/310/initiald-matching/"
         );
-        assert_eq!(resp["timerelease_no"], 99);
+        assert_eq!(resp["timerelease_no"], 0);
+        assert_eq!(resp["collabo_id"], 12);
+        assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 12);
+        assert_eq!(resp["stamp_info"][0]["collaboration_bonus"], 1);
         assert_eq!(resp["stamp_info"].as_array().unwrap().len(), 1);
         assert_eq!(resp["battle_gift_event_master"].as_array().unwrap().len(), 1);
         assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);
@@ -464,7 +479,10 @@ mod tests {
             b"{}",
         )
         .unwrap();
-        assert_eq!(resp["timerelease_no"], 99);
+        assert_eq!(resp["timerelease_no"], 0);
+        assert_eq!(resp["collabo_id"], 12);
+        assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 12);
+        assert_eq!(resp["stamp_info"][0]["collaboration_bonus"], 1);
         assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);
 
         // 4. Create team -> persisted -> injected into User/GetData
