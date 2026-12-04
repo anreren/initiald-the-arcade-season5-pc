@@ -493,11 +493,21 @@ pub fn build_boot_timetrial_event(start_dt: u64, end_dt: u64) -> Value {
 /// `GetObjectField`, NOT an array). Valid `story_type` values from `DT_StoryTypeData`:
 /// 2=MFG, 3=Bunta, 4=Toho, 5=Diva, 6=HotVersion, 7=Toho3.
 pub fn build_boot_special_mode_data(story_type: u32, start_dt: u64, end_dt: u64) -> Value {
+    // Match exact highest ChapterID per Story_0X from DT_Story_0X_Chapter.uexp
+    let latest_vs = match story_type {
+        2 => 10,
+        3 => 22,
+        4 => 28,
+        5 => 38,
+        6 => 43,
+        7 => 48,
+        _ => 48,
+    };
     json!({
         "start_dt": start_dt,
         "end_dt": end_dt,
         "story_type": story_type,
-        "latest_vs_type": 99
+        "latest_vs_type": latest_vs
     })
 }
 
