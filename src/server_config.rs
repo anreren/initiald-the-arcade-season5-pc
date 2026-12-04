@@ -27,21 +27,21 @@ enable_round_event = true
 enable_timetrial_event = true
 enable_league_rewards = true
 
-# Special Mode ativo no Mode Select (extraido de DT_StoryTypeData do Season 5):
-#   0 = Desativado
+# Special Mode no Mode Select (0 = desativado por padrao; requer Option pack completo para evitar tela preta):
+#   0 = Desativado (recomendado para dump Export sem Option pack)
 #   2 = MF Ghost (Story_02)
 #   3 = Bunta Challenge (Story_03)
 #   4 = Touhou Project (Story_04)
 #   5 = Hatsune Miku Project DIVA (Story_05)
 #   6 = Hot Version (Story_06)
-#   7 = Touhou Project 3 (Story_07 — padrao do Season 5)
-special_story_type = 7
+#   7 = Touhou Project 3 (Story_07)
+special_story_type = 0
 
-# Expansion Mode Collab:
+# Expansion Mode Collab (0 = desativado por padrao; requer pak com DA_SOZO/DA_TAIKEN montados):
 #   0 = Desativado
-#   3 = Kaiji Collab (03_SOZO — Chinchirorin + Mapa + Rivais, map_id = 0)
-#   4 = Touhou / Taiken Collab (04_TAIKEN — 6 Mapas, map_id = 0..5)
-expansion_content_id = 3
+#   3 = Kaiji Collab (03_SOZO, map_id = 0)
+#   4 = Touhou / Taiken Collab (04_TAIKEN, map_id = 0..5)
+expansion_content_id = 0
 expansion_map_id = 0
 
 # Evento Collabo ativo (EEventCollaboType extraido do Season 5):
@@ -97,8 +97,8 @@ impl Default for ServerConfig {
             enable_round_event: true,
             enable_timetrial_event: true,
             enable_league_rewards: true,
-            special_story_type: 7, // Story_07 (Touhou Project 3)
-            expansion_content_id: 3, // 03_SOZO (Kaiji Collab)
+            special_story_type: 0,
+            expansion_content_id: 0,
             expansion_map_id: 0,
             collabo_id: 12, // MFG_ANIME
             sandbox_free_tickets: false,

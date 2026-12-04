@@ -416,8 +416,6 @@ mod tests {
         assert_eq!(resp["collabo_id"], 12);
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
         assert_eq!(resp["stamp_info"][0]["sheet_set"][0]["sheet_no"], 1);
-        assert_eq!(resp["expansion_mode_data"][0]["content_id"], 3);
-        assert_eq!(resp["special_mode_data"]["story_type"], 7);
         assert_eq!(resp["timetrial_event_data"]["timetrial_event_id"], 1);
         assert_eq!(resp["stamp_info"].as_array().unwrap().len(), 1);
         assert_eq!(resp["battle_gift_event_master"].as_array().unwrap().len(), 1);
@@ -501,7 +499,6 @@ mod tests {
         assert_eq!(resp["timerelease_no"], 0);
         assert_eq!(resp["collabo_id"], 12);
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
-        assert_eq!(resp["expansion_mode_data"][0]["content_id"], 3);
         assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);
 
         // 4. Create team -> persisted -> injected into User/GetData
@@ -528,7 +525,6 @@ mod tests {
         assert_eq!(user_resp["team_info"]["team_name"], "RED SUNS");
         assert_eq!(user_resp["user_base_data"]["cash"], 500);
         assert_eq!(user_resp["stamp_event_data"][0]["m_stamp_event_id"], 112);
-        assert_eq!(user_resp["expansion_mode_content_data"][0]["content_id"], 3);
 
         let _ = std::fs::remove_file(teams_file);
         let _ = std::fs::remove_file(events_file);
