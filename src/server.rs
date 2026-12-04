@@ -158,16 +158,12 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
     let (category, endpoint) = parse_route(&path);
     let user_id: u64 = header_value(&app_header, "session").parse().unwrap_or(0);
     let country: u64 = header_value(&app_header, "a_country").parse().unwrap_or(19);
-    let version = header_value(&app_header, "device_version")
-        .replace('.', "")
-        .chars()
-        .take(3)
-        .collect::<String>();
-    let version = if version.len() == 3 {
-        version
-    } else {
-        "310".to_owned()
-    };
+    let path_version = path
+        .split('/')
+        .find(|s| s.len() == 3 && s.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or("310")
+        .to_owned();
+    let version = path_version;
 
     let response_json = if category == "team" {
         let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
@@ -268,12 +264,11 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     obj.insert("domain_matching".into(), json!(format!("{api}initiald-matching/")));
 
     // Fix PvE (Theory / 公道最速理論) "Unable to select because it is not the latest version."
-    // Season 5 reports device_version "1.00.00" (from amdaemon PowerOn ver=1.00) and asset_version 0,
-    // while wal_alls defaulted theory_open_version to "2.00.00" and asset_version to "1".
+    // Season 5 reports device_version "1.00.00" (from amdaemon PowerOn ver=1.00), while
+    // wal_alls defaulted theory_open_version to "2.00.00". Keep asset_version / optional_version
+    // / timetrial_disp_date from wal_alls untouched so all courses remain available.
     obj.insert("theory_open_version".into(), json!("1.00.00"));
     obj.insert("theory_close_version".into(), json!("9.99.99"));
-    obj.insert("asset_version".into(), json!("0"));
-    obj.insert("optional_version".into(), json!("0"));
 
     // Unlock Season 5 time releases & avatar gachas
     obj.insert(
@@ -286,7 +281,6 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
         json!(cfg.timerelease_avatar_gacha_no),
     );
     obj.insert("collabo_id".into(), json!(cfg.collabo_id));
-    obj.insert("timetrial_disp_date".into(), json!(end_dt));
     obj.insert("driver_debut_end_date".into(), json!(end_dt));
     obj.insert(
         "league_flag".into(),
@@ -392,8 +386,6 @@ mod tests {
         enrich_config_data(&mut resp, &cfg, "310");
         assert_eq!(resp["domain_api_game"], "http://192.168.158.254/310/");
         assert_eq!(resp["theory_open_version"], "1.00.00");
-        assert_eq!(resp["asset_version"], "0");
-        assert_eq!(resp["optional_version"], "0");
         assert_eq!(
             resp["domain_matching"],
             "http://192.168.158.254/310/initiald-matching/"
