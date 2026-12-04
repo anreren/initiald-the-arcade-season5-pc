@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """
 Builds `GameProject-WindowsNoEditor_99_P.pak` from the unencrypted base
-`GameProject-WindowsNoEditor.pak`, restoring all Collab, Expansion Mode
-(03_SOZO Kaiji & 04_TAIKEN Touhou/Taiken), Special Mode (Story_02..07),
-PlayStamp, and EventCollabo assets that the encrypted `_0_P.pak` patch hides.
+`GameProject-WindowsNoEditor.pak`:
+
+1. Restores all `IND/Expansion/` assets (`03_SOZO` Kaiji + `04_TAIKEN` Touhou/Taiken)
+   that the encrypted `_0_P.pak` patch hides.
+2. Restores Collab/Special DataTables, Textures, Audio, and Effects while NEVER
+   overwriting Season 5 core `WBP_*` / `BP_*` widgets outside `IND/Expansion/`
+   (preventing `SetDriverSupportMissionPanelTexture` mismatches with `_0_P.pak`).
+3. Patches `DT_StoryTypeData.uexp` inside `_99_P.pak` so `Story_02` (MF Ghost),
+   `Story_04` (Touhou 1), `Story_05` (Project DIVA), and `Story_06` (Hot Version)
+   have visible `DisplayNo` (3..6 instead of 99) in the Single Story menu.
 
 Original `.pak` files are never modified; uninstalling simply deletes `_99_P.pak`.
 """
@@ -13,6 +20,7 @@ import os
 import pathlib
 import struct
 import sys
+import zlib
 
 DEFAULT_SRC_PAK = pathlib.Path(
     r"E:\IDACS5\App\DAC\WindowsNoEditor\GameProject\Content\Paks\GameProject-WindowsNoEditor.pak"
@@ -22,16 +30,11 @@ DEFAULT_OUT_DIR = (
     / r"rea-initiald\runtimes\ta5\App\DAC\WindowsNoEditor\GameProject\Content\Paks"
 )
 
-KEYWORDS = (
-    "expansion/",
-    "special/",
-    "specialclear/",
+SAFE_KEYWORDS = (
     "datatable/story/",
-    "ui/datatable/select/story/",
-    "ui/datatable/story/",
-    "ui/select/mode/",
-    "ui/select/story/",
     "datatable/event/",
+    "datatable/special/",
+    "specialclear/",
     "playstamp/",
     "collabo",
     "toho",
@@ -45,6 +48,8 @@ KEYWORDS = (
     "maimai",
     "gotoubun",
 )
+
+DT_STORY_TYPE_UEXP = "GameProject/Content/IND/DataTable/Story/Tables/DT_StoryTypeData.uexp"
 
 
 def read_fstring(buf: bytes, off: int):
@@ -63,7 +68,47 @@ def write_fstring(s: str) -> bytes:
 
 def should_include(fname: str) -> bool:
     low = fname.lower()
-    return any(k in low for k in KEYWORDS)
+    # Always include everything under IND/Expansion/ (03_SOZO Kaiji, 04_TAIKEN, Common)
+    if "ind/expansion/" in low:
+        return True
+    # Never overwrite core Season 5 Blueprints / Widgets outside IND/Expansion/
+    base = low.rsplit("/", 1)[-1]
+    if base.startswith(("wbp_", "bp_", "bpc_", "bpl_", "bpvm_")):
+        return False
+    return any(k in low for k in SAFE_KEYWORDS)
+
+
+def patch_dt_story_type_uexp(raw: bytes) -> bytes:
+    """Changes DisplayNo from 99 -> 3, 4, 5, 6 for Story_02 (MFG), Story_04 (Toho),
+    Story_05 (Diva), and Story_06 (Hot Version) so all appear in Single Story."""
+    buf = bytearray(raw)
+    # In DT_StoryTypeData.uexp, DisplayNo=99 (0x63) appears as IntProperty (size=4, 0x00, 0x63 00 00 00)
+    # exactly 4 times (for Story_02, Story_04, Story_05, Story_06).
+    pat = struct.pack("<IIBi", 4, 0, 0, 99)
+    pos = 0
+    next_disp = 3
+    patched = 0
+    while True:
+        idx = buf.find(pat, pos)
+        if idx == -1:
+            break
+        struct.pack_into("<i", buf, idx + 9, next_disp)
+        next_disp += 1
+        patched += 1
+        pos = idx + len(pat)
+    print(f"  Patched DT_StoryTypeData.uexp: unhid {patched} Story collab modes (DisplayNo 99 -> 3..{next_disp-1})")
+    return bytes(buf)
+
+
+def decompress_entry(src, pos, comp_method, blocks, uncomp_sz, meta_len) -> bytes:
+    if comp_method == 0:
+        src.seek(pos + meta_len)
+        return src.read(uncomp_sz)
+    out = bytearray()
+    for bs, be in blocks:
+        src.seek(pos + bs)
+        out += zlib.decompress(src.read(be - bs))
+    return bytes(out)
 
 
 def main():
@@ -117,7 +162,7 @@ def main():
                 (fname, pos, comp_sz, uncomp_sz, comp_method, sha1, blocks, flags, cbs, meta_len)
             )
 
-    print(f"Packing {len(entries)} Collab/Expansion/Special assets into {out_pak}...")
+    print(f"Packing {len(entries)} safe Collab/Expansion/Story assets into {out_pak}...")
 
     new_index = bytearray()
     new_index += write_fstring(mount)
@@ -126,17 +171,33 @@ def main():
     with src_pak.open("rb") as src, out_pak.open("wb") as dst:
         for fname, pos, comp_sz, uncomp_sz, comp_method, sha1, blocks, flags, cbs, meta_len in entries:
             new_pos = dst.tell()
-            src.seek(pos)
-            dst.write(src.read(meta_len + comp_sz))
+            if fname == DT_STORY_TYPE_UEXP:
+                raw = decompress_entry(src, pos, comp_method, blocks, uncomp_sz, meta_len)
+                patched = patch_dt_story_type_uexp(raw)
+                p_sha1 = hashlib.sha1(patched).digest()
+                p_len = len(patched)
+                # Write uncompressed Pak v8 entry header (53 bytes) + payload
+                dst.write(struct.pack("<QQQI", 0, p_len, p_len, 0))
+                dst.write(p_sha1)
+                dst.write(struct.pack("<BI", 0, 0))
+                dst.write(patched)
 
-            new_index += write_fstring(fname)
-            new_index += struct.pack("<QQQI", new_pos, comp_sz, uncomp_sz, comp_method)
-            new_index += sha1
-            if comp_method != 0:
-                new_index += struct.pack("<I", len(blocks))
-                for bs, be in blocks:
-                    new_index += struct.pack("<QQ", bs, be)
-            new_index += struct.pack("<BI", flags, cbs)
+                new_index += write_fstring(fname)
+                new_index += struct.pack("<QQQI", new_pos, p_len, p_len, 0)
+                new_index += p_sha1
+                new_index += struct.pack("<BI", 0, 0)
+            else:
+                src.seek(pos)
+                dst.write(src.read(meta_len + comp_sz))
+
+                new_index += write_fstring(fname)
+                new_index += struct.pack("<QQQI", new_pos, comp_sz, uncomp_sz, comp_method)
+                new_index += sha1
+                if comp_method != 0:
+                    new_index += struct.pack("<I", len(blocks))
+                    for bs, be in blocks:
+                        new_index += struct.pack("<QQ", bs, be)
+                new_index += struct.pack("<BI", flags, cbs)
 
         new_idx_off = dst.tell()
         dst.write(new_index)

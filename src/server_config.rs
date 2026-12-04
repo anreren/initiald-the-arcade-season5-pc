@@ -27,15 +27,15 @@ enable_round_event = true
 enable_timetrial_event = true
 enable_league_rewards = true
 
-# Special Mode no Mode Select (restaurado via GameProject-WindowsNoEditor_99_P.pak):
-#   0 = Desativado
+# Special Mode no Mode Select (0 = desativado por padrao; Story_02..06 ja aparecem no Single Story via _99_P.pak):
+#   0 = Desativado (recomendado)
 #   2 = MF Ghost (Story_02)
 #   3 = Bunta Challenge (Story_03)
 #   4 = Touhou Project (Story_04)
 #   5 = Hatsune Miku Project DIVA (Story_05)
 #   6 = Hot Version (Story_06)
-#   7 = Touhou Project 3 (Story_07 — padrao do Season 5)
-special_story_type = 7
+#   7 = Touhou Project 3 (Story_07)
+special_story_type = 0
 
 # Expansion Mode Collab (restaurado via GameProject-WindowsNoEditor_99_P.pak):
 #   0  = Desativado
@@ -98,7 +98,7 @@ impl Default for ServerConfig {
             enable_round_event: true,
             enable_timetrial_event: true,
             enable_league_rewards: true,
-            special_story_type: 7, // Story_07 (Touhou Project 3)
+            special_story_type: 0, // Story_02..06 unhidden in Single Story via _99_P.pak
             expansion_content_id: 99, // Both 03_SOZO (Kaiji) + 04_TAIKEN (Touhou/Taiken)
             expansion_map_id: 0,
             collabo_id: 12, // MFG_ANIME
