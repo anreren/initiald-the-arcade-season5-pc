@@ -2,16 +2,15 @@
 //!
 //! 1. **Infinite menu timers:** blocks `BP_CountDownTimer_C::ReceiveTick` (and timeup events)
 //!    so all arcade menu countdowns stay frozen without touching race countdowns or `IndRun.dll`.
-//! 2. **Free menu navigation (Back to Mode Select):** pressing **B** on an Xbox/XInput gamepad
-//!    (unused by the launcher) or **Backspace** on the keyboard while in any selection screen
-//!    triggers `BP_SeqGameMenu_C::ToSeqGameModeSelect` safely on the UE4 game thread.
+//! 2. **Clean sequence logging:** logs `BP_Seq*::OnCreate` transitions to `idacs5-pc.log` so
+//!    menu flow and event screens (Special / Expansion / PlayStamp) can be verified cleanly.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryA};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect,
 };
@@ -37,35 +36,6 @@ type ProcessEventFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void
 static EXE_BASE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PROCESS_EVENT: AtomicUsize = AtomicUsize::new(0);
 static LOGGED_TIMER_BLOCK: AtomicBool = AtomicBool::new(false);
-
-// Captured UE4 pointers for safe Back-to-Mode-Select on the game thread
-static ACTIVE_GAME_MENU: AtomicUsize = AtomicUsize::new(0);
-static FN_TO_MODE_SELECT: AtomicUsize = AtomicUsize::new(0);
-static IN_SELECTION_SUBMENU: AtomicBool = AtomicBool::new(false);
-static REQUEST_BACK_TO_MODE_SELECT: AtomicBool = AtomicBool::new(false);
-static DISPATCHING_BACK: AtomicBool = AtomicBool::new(false);
-static LAST_SEQ_CLASS_IDX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-#[repr(C)]
-#[derive(Default)]
-struct XInputGamepad {
-    buttons: u16,
-    left_trigger: u8,
-    right_trigger: u8,
-    thumb_lx: i16,
-    thumb_ly: i16,
-    thumb_rx: i16,
-    thumb_ry: i16,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct XInputState {
-    packet_number: u32,
-    gamepad: XInputGamepad,
-}
-
-type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
 
 /// Reads an ASCII FName from UE4.25+ `FNamePool` without allocating.
 unsafe fn read_fname<'a>(base: usize, comparison_index: u32, buf: &'a mut [u8; 64]) -> Option<&'a str> {
@@ -104,25 +74,6 @@ unsafe fn uobject_class(obj: *mut c_void) -> *mut c_void {
     *((obj as usize + 0x10) as *const *mut c_void)
 }
 
-fn is_selection_submenu(cname: &str) -> bool {
-    cname.starts_with("BP_Seq")
-        && cname != "BP_SeqGameMenu_C"
-        && cname != "BP_SeqGameModeSelect_C"
-        && cname != "BP_SeqAime_C"
-        && !cname.contains("Race")
-        && !cname.contains("Result")
-        && (cname.contains("Select")
-            || cname.contains("TimeAttack")
-            || cname.contains("Theory")
-            || cname.contains("Story")
-            || cname.contains("Special")
-            || cname.contains("Expansion")
-            || cname.contains("Factory")
-            || cname.contains("LanBattle")
-            || cname.contains("WanBattle")
-            || cname.contains("Config"))
-}
-
 unsafe extern "C" fn hooked_process_event(
     obj: *mut c_void,
     func: *mut c_void,
@@ -157,48 +108,11 @@ unsafe extern "C" fn hooked_process_event(
                             return;
                         }
                     }
-                } else if cname == "BP_SeqGameMenu_C" {
-                    let mut fbuf = [0u8; 64];
-                    if let Some(fname) = read_fname(base, uobject_fname_index(func), &mut fbuf) {
-                        ACTIVE_GAME_MENU.store(obj as usize, Ordering::Release);
-                        if fname == "ToSeqGameModeSelect" {
-                            FN_TO_MODE_SELECT.store(func as usize, Ordering::Release);
-                            IN_SELECTION_SUBMENU.store(false, Ordering::Release);
-                            log_line("menu_patch: captured BP_SeqGameMenu_C::ToSeqGameModeSelect");
-                        } else if fname == "ReceiveEndPlay" {
-                            ACTIVE_GAME_MENU.store(0, Ordering::Release);
-                            IN_SELECTION_SUBMENU.store(false, Ordering::Release);
-                        } else if !fname.contains("Tick") && !fname.contains("Ubergraph") {
-                            log_line(&format!("menu_patch: GameMenu::{fname}"));
-                        }
-                    }
                 } else if cname.starts_with("BP_Seq") {
-                    let cls_idx = uobject_fname_index(cls);
                     let mut fbuf = [0u8; 64];
                     if let Some(fname) = read_fname(base, uobject_fname_index(func), &mut fbuf) {
-                        if LAST_SEQ_CLASS_IDX.swap(cls_idx, Ordering::Relaxed) != cls_idx {
-                            log_line(&format!("menu_patch: seq -> {cname}::{fname}"));
-                            if cname == "BP_SeqGameModeSelect_C" {
-                                IN_SELECTION_SUBMENU.store(false, Ordering::Release);
-                            } else if is_selection_submenu(cname) {
-                                IN_SELECTION_SUBMENU.store(true, Ordering::Release);
-                            }
-                        }
-                        if REQUEST_BACK_TO_MODE_SELECT.load(Ordering::Relaxed)
-                            && !DISPATCHING_BACK.swap(true, Ordering::AcqRel)
-                        {
-                            REQUEST_BACK_TO_MODE_SELECT.store(false, Ordering::Relaxed);
-                            let menu = ACTIVE_GAME_MENU.load(Ordering::Acquire);
-                            let to_ms = FN_TO_MODE_SELECT.load(Ordering::Acquire);
-                            if menu != 0 && to_ms != 0 && IN_SELECTION_SUBMENU.load(Ordering::Acquire) {
-                                IN_SELECTION_SUBMENU.store(false, Ordering::Release);
-                                log_line(&format!(
-                                    "menu_patch: Back pressed on {cname} -> returning to Mode Select"
-                                ));
-                                orig(menu as *mut c_void, to_ms as *mut c_void, std::ptr::null_mut());
-                            }
-                            DISPATCHING_BACK.store(false, Ordering::Release);
-                            return;
+                        if fname == "OnCreate" || fname == "ToSeqGameModeSelect" {
+                            log_line(&format!("menu_patch: {cname}::{fname}"));
                         }
                     }
                 }
@@ -207,40 +121,6 @@ unsafe extern "C" fn hooked_process_event(
     }
 
     orig(obj, func, parms);
-}
-
-fn spawn_back_button_watcher() {
-    let _ = thread::Builder::new()
-        .name("idac-menu-back".into())
-        .spawn(|| unsafe {
-            let xinput = LoadLibraryA(b"xinput1_4.dll\0".as_ptr());
-            let xinput_get_state: Option<XInputGetStateFn> = if !xinput.is_null() {
-                GetProcAddress(xinput, b"XInputGetState\0".as_ptr())
-                    .map(|f| std::mem::transmute(f))
-            } else {
-                None
-            };
-
-            let mut prev_b = false;
-            loop {
-                thread::sleep(Duration::from_millis(25));
-                if !IN_SELECTION_SUBMENU.load(Ordering::Relaxed) {
-                    prev_b = false;
-                    continue;
-                }
-                let mut pressed_b = false;
-                if let Some(get_state) = xinput_get_state {
-                    let mut st = XInputState::default();
-                    if get_state(0, &mut st) == 0 && (st.gamepad.buttons & 0x2000) != 0 {
-                        pressed_b = true;
-                    }
-                }
-                if pressed_b && !prev_b {
-                    REQUEST_BACK_TO_MODE_SELECT.store(true, Ordering::Release);
-                }
-                prev_b = pressed_b;
-            }
-        });
 }
 
 pub fn spawn_menu_patch_thread() {
@@ -254,8 +134,7 @@ pub fn spawn_menu_patch_thread() {
                     return;
                 }
                 if install_process_event_hook(exe) {
-                    log_line("menu_patch: hooked UObject::ProcessEvent (infinite menu timer + Back=B active)");
-                    spawn_back_button_watcher();
+                    log_line("menu_patch: hooked UObject::ProcessEvent (infinite menu timer active)");
                 } else {
                     log_line("menu_patch: prologue mismatch at ProcessEvent; menu timer patch skipped");
                 }
