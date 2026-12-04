@@ -17,7 +17,11 @@ use crate::events::{
     EventStore, build_boot_expansion_mode_data, build_boot_round_event,
     build_boot_special_mode_data, build_boot_stamp_info, build_boot_timetrial_event,
 };
-use crate::server_config::{ServerConfig, get_server_config, log_line};
+use crate::matching::MatchingHub;
+use crate::server_config::{
+    DEFAULT_ECHO1_PORT, DEFAULT_ECHO2_PORT, MultiplayerMode, ServerConfig, get_server_config,
+    log_line,
+};
 use crate::teams::TeamStore;
 
 fn unix_now() -> u64 {
@@ -60,19 +64,33 @@ pub fn spawn_offline_server() {
     let cfg = get_server_config();
     let team_store = TeamStore::new(TeamStore::default_path());
     let event_store = EventStore::new(EventStore::default_path());
+    let matching_hub = MatchingHub::new(
+        cfg.host_ip.clone(),
+        cfg.relay_port,
+        cfg.matching_players,
+    );
     let _ = thread::Builder::new()
         .name("idac-offline-server".into())
         .spawn(move || {
-            let addr = format!("127.0.0.1:{}", cfg.port);
+            let bind_host = if cfg.multiplayer_mode == MultiplayerMode::Host {
+                "0.0.0.0"
+            } else {
+                "127.0.0.1"
+            };
+            let addr = format!("{bind_host}:{}", cfg.port);
             match TcpListener::bind(&addr) {
                 Ok(listener) => {
                     log_line(&format!(
-                        "server: Phase 2 offline server listening on http://{addr}/310/"
+                        "server: IDACS5 PC server listening on http://{addr}/310/ (mode={}, host_ip='{}', seat={})",
+                        cfg.multiplayer_mode.as_str(),
+                        cfg.host_ip,
+                        cfg.cabinet_seat
                     ));
                     let state = Arc::new(ServerState {
                         cfg,
                         teams: Mutex::new(team_store),
                         events: Mutex::new(event_store),
+                        matching: Mutex::new(matching_hub),
                         upstream_port: None,
                     });
                     for stream in listener.incoming().flatten() {
@@ -93,6 +111,7 @@ pub struct ServerState {
     pub cfg: ServerConfig,
     pub teams: Mutex<TeamStore>,
     pub events: Mutex<EventStore>,
+    pub matching: Mutex<MatchingHub>,
     /// Explicit upstream port for tests; `None` auto-discovers `wal_alls`.
     pub upstream_port: Option<u16>,
 }
@@ -172,7 +191,42 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
         .to_owned();
     let version = path_version;
 
-    let response_json = if category == "team" {
+    let is_loopback = stream
+        .peer_addr()
+        .map(|a| a.ip().is_loopback())
+        .unwrap_or(true);
+    let local_advertised_ip = stream
+        .local_addr()
+        .ok()
+        .map(|a| a.ip().to_string())
+        .filter(|ip| ip != "0.0.0.0" && ip != "127.0.0.1");
+
+    let response_json = if category == "matching" {
+        if state.cfg.multiplayer_mode == MultiplayerMode::Client && !state.cfg.host_ip.is_empty() {
+            forward_to_host(
+                &state.cfg.host_ip,
+                state.cfg.matching_port,
+                &path,
+                &raw_headers,
+                &body,
+            )
+            .unwrap_or_else(|| {
+                json!({
+                    "status_code": "0",
+                    "host": "",
+                    "port": 0,
+                    "room_name": "",
+                    "state": 1,
+                })
+            })
+        } else {
+            let mut hub = state.matching.lock().unwrap_or_else(|e| e.into_inner());
+            hub.handle_endpoint(&endpoint, user_id, &req_json, local_advertised_ip.as_deref())
+        }
+    } else if !is_loopback {
+        // Security: remote Radmin/LAN peers may only access `initiald-matching/*`, never local saves.
+        json!({ "status_code": "1" })
+    } else if category == "team" {
         let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
         store
             .handle_endpoint(
@@ -229,12 +283,22 @@ fn forward_to_upstream(
     headers: &[String],
     body: &[u8],
 ) -> Option<Value> {
-    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
-    let mut up = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    forward_to_host("127.0.0.1", port, path, headers, body)
+}
+
+fn forward_to_host(
+    host: &str,
+    port: u16,
+    path: &str,
+    headers: &[String],
+    body: &[u8],
+) -> Option<Value> {
+    let addr: SocketAddr = format!("{host}:{port}").parse().ok()?;
+    let mut up = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).ok()?;
     let _ = up.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = up.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let mut req = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    let mut req = format!("POST {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n");
     for h in headers {
         req.push_str(h);
     }
@@ -268,6 +332,12 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     obj.insert("status_code".into(), json!("0"));
     obj.insert("domain_api_game".into(), json!(api.clone()));
     obj.insert("domain_matching".into(), json!(format!("{api}initiald-matching/")));
+    // Phase 3: Point NAT/Echo/Ping checks to our embedded local UDP responders so
+    // cNetworkTestTool always reports "GOOD" (never NAT-NG) and Online PvP unlocks cleanly.
+    obj.insert("domain_echo1".into(), json!(format!("127.0.0.1:{DEFAULT_ECHO1_PORT}")));
+    obj.insert("domain_echo2".into(), json!(format!("127.0.0.1:{DEFAULT_ECHO2_PORT}")));
+    obj.insert("domain_ping".into(), json!("127.0.0.1"));
+    obj.insert("disconnect_offset".into(), json!(10000));
     obj.insert("free_continue_enable".into(), json!(1));
     obj.insert("free_continue_new".into(), json!(1));
     obj.insert("free_continue_play".into(), json!(1));
@@ -476,6 +546,7 @@ mod tests {
             cfg,
             teams: Mutex::new(TeamStore::new(teams_file.clone())),
             events: Mutex::new(EventStore::new(events_file.clone())),
+            matching: Mutex::new(MatchingHub::new("26.1.2.3".into(), 18311, 2)),
             upstream_port: Some(up_port),
         });
         let st_clone = Arc::clone(&state);
@@ -528,5 +599,110 @@ mod tests {
 
         let _ = std::fs::remove_file(teams_file);
         let _ = std::fs::remove_file(events_file);
+    }
+
+    #[test]
+    fn host_and_client_matchmaking_end_to_end() {
+        let uniq = unix_now();
+        // Start Host server
+        let host_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host_port = host_listener.local_addr().unwrap().port();
+        let mut host_cfg = ServerConfig::default();
+        host_cfg.port = host_port;
+        host_cfg.multiplayer_mode = MultiplayerMode::Host;
+        host_cfg.host_ip = "26.55.66.77".into();
+        host_cfg.relay_port = 18311;
+        let host_state = Arc::new(ServerState {
+            cfg: host_cfg,
+            teams: Mutex::new(TeamStore::new(
+                std::env::temp_dir().join(format!("idac_host_teams_{uniq}_{host_port}.json")),
+            )),
+            events: Mutex::new(EventStore::new(
+                std::env::temp_dir().join(format!("idac_host_events_{uniq}_{host_port}.json")),
+            )),
+            matching: Mutex::new(MatchingHub::new("26.55.66.77".into(), 18311, 2)),
+            upstream_port: None,
+        });
+        let hs = Arc::clone(&host_state);
+        thread::spawn(move || {
+            for stream in host_listener.incoming().flatten() {
+                let st = Arc::clone(&hs);
+                thread::spawn(move || {
+                    let _ = handle_client(stream, &st);
+                });
+            }
+        });
+
+        // Start Client server pointing at Host
+        let cli_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cli_port = cli_listener.local_addr().unwrap().port();
+        let mut cli_cfg = ServerConfig::default();
+        cli_cfg.port = cli_port;
+        cli_cfg.multiplayer_mode = MultiplayerMode::Client;
+        cli_cfg.host_ip = "127.0.0.1".into();
+        cli_cfg.matching_port = host_port;
+        let cli_state = Arc::new(ServerState {
+            cfg: cli_cfg,
+            teams: Mutex::new(TeamStore::new(
+                std::env::temp_dir().join(format!("idac_cli_teams_{uniq}_{cli_port}.json")),
+            )),
+            events: Mutex::new(EventStore::new(
+                std::env::temp_dir().join(format!("idac_cli_events_{uniq}_{cli_port}.json")),
+            )),
+            matching: Mutex::new(MatchingHub::new(String::new(), 18311, 2)),
+            upstream_port: None,
+        });
+        let cs = Arc::clone(&cli_state);
+        thread::spawn(move || {
+            for stream in cli_listener.incoming().flatten() {
+                let st = Arc::clone(&cs);
+                thread::spawn(move || {
+                    let _ = handle_client(stream, &st);
+                });
+            }
+        });
+
+        // Player 1 registers on Host
+        let r1 = forward_to_upstream(
+            host_port,
+            "/310/initiald-matching/regist",
+            &["application: session=\"1111\"\r\n".into(), "Content-Length: 2\r\n".into()],
+            b"{}",
+        )
+        .unwrap();
+        assert_eq!(r1["status_code"], "0");
+
+        // Player 2 registers via Client -> proxied to Host!
+        let r2 = forward_to_upstream(
+            cli_port,
+            "/310/initiald-matching/regist",
+            &["application: session=\"2222\"\r\n".into(), "Content-Length: 2\r\n".into()],
+            b"{}",
+        )
+        .unwrap();
+        assert_eq!(r2["status_code"], "0");
+
+        // Both poll status -> both get state=0 (MatchingOK) with same room_name and Host's relay IP!
+        let s1 = forward_to_upstream(
+            host_port,
+            "/310/initiald-matching/status",
+            &["application: session=\"1111\"\r\n".into(), "Content-Length: 2\r\n".into()],
+            b"{}",
+        )
+        .unwrap();
+        let s2 = forward_to_upstream(
+            cli_port,
+            "/310/initiald-matching/status",
+            &["application: session=\"2222\"\r\n".into(), "Content-Length: 2\r\n".into()],
+            b"{}",
+        )
+        .unwrap();
+
+        assert_eq!(s1["state"], 0);
+        assert_eq!(s2["state"], 0);
+        assert_eq!(s1["host"], "26.55.66.77");
+        assert_eq!(s2["host"], "26.55.66.77");
+        assert_eq!(s1["port"], 18311);
+        assert_eq!(s1["room_name"], s2["room_name"]);
     }
 }

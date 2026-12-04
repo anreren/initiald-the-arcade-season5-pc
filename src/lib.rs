@@ -2,9 +2,12 @@
 
 pub mod events;
 pub mod indrun;
+pub mod matching;
 pub mod menu_patch;
 pub mod net_hook;
+pub mod net_patch;
 pub mod proxy;
+pub mod relay;
 pub mod server;
 pub mod server_config;
 pub mod teams;
@@ -31,9 +34,14 @@ pub unsafe extern "system" fn DllMain(
             .spawn(|| {
                 indrun::spawn_indrun_patch_thread();
                 menu_patch::spawn_menu_patch_thread();
-                let port = server_config::get_server_config().port;
+                net_patch::spawn_net_patch_thread();
+                let cfg = server_config::get_server_config();
+                relay::spawn_echo_responders();
+                if cfg.multiplayer_mode == server_config::MultiplayerMode::Host {
+                    relay::spawn_udp_relay_server(cfg.relay_port);
+                }
                 server::spawn_offline_server();
-                net_hook::spawn_connect_hook_thread(port);
+                net_hook::spawn_connect_hook_thread(cfg.port);
             });
     }
     TRUE

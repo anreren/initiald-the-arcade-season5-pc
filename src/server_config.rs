@@ -5,9 +5,37 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 pub const DEFAULT_SERVER_PORT: u16 = 18310;
+pub const DEFAULT_RELAY_PORT: u16 = 18311;
+pub const DEFAULT_ECHO1_PORT: u16 = 18312;
+pub const DEFAULT_ECHO2_PORT: u16 = 18313;
 
-pub const DEFAULT_SERVER_TOML: &str = r#"# IDACS5 PC — Offline Server Settings
-# Reinicie o jogo apos alterar configuracoes de eventos/collab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiplayerMode {
+    Offline,
+    Host,
+    Client,
+}
+
+impl MultiplayerMode {
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "host" | "server" => Self::Host,
+            "client" | "join" => Self::Client,
+            _ => Self::Offline,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::Host => "host",
+            Self::Client => "client",
+        }
+    }
+}
+
+pub const DEFAULT_SERVER_TOML: &str = r#"# IDACS5 PC — Offline & Multiplayer Server Settings
+# Reinicie o jogo apos alterar configuracoes.
 
 # Porta local do servidor embutido (usada em WAL_ALLS_TITLE_HOST / WAL_ALLS_TITLE_URI)
 port = 18310
@@ -66,6 +94,40 @@ collabo_id = 12
 
 # Modo Sandbox (false = progressao normal; true = recarrega tickets FT/Dressup/Avatar e Cash)
 sandbox_free_tickets = false
+
+# === Fase 3: Multiplayer (Radmin VPN / LAN) ===
+# Use scripts\multiplayer-setup.ps1 para configurar facilmente Solo / Host / Client!
+#
+# Modo de Matchmaking Online PvP:
+#   "offline" = Solo (padrao)
+#   "host"    = Este PC hospeda o Matchmaking HTTP (porta 18310) + Relay UDP (porta 18311)
+#   "client"  = Conecta ao Host via Radmin VPN / LAN mantendo seu save 100% local
+multiplayer_mode = "offline"
+
+# IP do Host na rede Radmin VPN / LAN (ex: "26.12.34.56")
+# No Host: coloque seu IP do Radmin VPN (ou deixe vazio para auto-detectar)
+# No Client: coloque o IP do Radmin VPN do Host
+host_ip = ""
+
+# Porta HTTP do Matchmaking no Host (padrao: 18310)
+matching_port = 18310
+
+# Porta UDP do Relay P2P/Fallback no Host (padrao: 18311)
+relay_port = 18311
+
+# Jogadores necessarios para formar sala no Matchmaking (2 = 1v1, 4 = 4P)
+matching_players = 2
+
+# Tolerancia maxima de ping em ms no Online PvP (original do arcade: 200ms; padrao PC: 2000ms)
+max_ping_ms = 2000
+
+# VS na mesma "cabine" (InStore PvP / 店内バトル — 2 a 4 PCs na mesma rede/Radmin):
+#   0 = Desativado (Single Seat)
+#   1 = Cabine 1 (Host da cabine)
+#   2 = Cabine 2 (Client)
+#   3 = Cabine 3 (Client)
+#   4 = Cabine 4 (Client)
+cabinet_seat = 0
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +146,14 @@ pub struct ServerConfig {
     pub expansion_map_id: u32,
     pub collabo_id: u32,
     pub sandbox_free_tickets: bool,
+    // Phase 3: Multiplayer (Radmin VPN / LAN)
+    pub multiplayer_mode: MultiplayerMode,
+    pub host_ip: String,
+    pub matching_port: u16,
+    pub relay_port: u16,
+    pub matching_players: usize,
+    pub max_ping_ms: u32,
+    pub cabinet_seat: u8,
 }
 
 impl Default for ServerConfig {
@@ -103,6 +173,13 @@ impl Default for ServerConfig {
             expansion_map_id: 0,
             collabo_id: 12, // MFG_ANIME
             sandbox_free_tickets: false,
+            multiplayer_mode: MultiplayerMode::Offline,
+            host_ip: String::new(),
+            matching_port: DEFAULT_SERVER_PORT,
+            relay_port: DEFAULT_RELAY_PORT,
+            matching_players: 2,
+            max_ping_ms: 2000,
+            cabinet_seat: 0,
         }
     }
 }
@@ -193,6 +270,41 @@ impl ServerConfig {
                         cfg.sandbox_free_tickets = b;
                     }
                 }
+                "multiplayer_mode" => {
+                    cfg.multiplayer_mode = MultiplayerMode::parse(val);
+                }
+                "host_ip" => {
+                    cfg.host_ip = val.trim().to_owned();
+                }
+                "matching_port" => {
+                    if let Ok(p) = val.parse::<u16>() {
+                        if p >= 1024 {
+                            cfg.matching_port = p;
+                        }
+                    }
+                }
+                "relay_port" => {
+                    if let Ok(p) = val.parse::<u16>() {
+                        if p >= 1024 {
+                            cfg.relay_port = p;
+                        }
+                    }
+                }
+                "matching_players" => {
+                    if let Ok(n) = val.parse::<usize>() {
+                        cfg.matching_players = n.clamp(2, 4);
+                    }
+                }
+                "max_ping_ms" => {
+                    if let Ok(ms) = val.parse::<u32>() {
+                        cfg.max_ping_ms = ms.clamp(200, 10_000);
+                    }
+                }
+                "cabinet_seat" => {
+                    if let Ok(seat) = val.parse::<u8>() {
+                        cfg.cabinet_seat = seat.min(4);
+                    }
+                }
                 _ => {}
             }
         }
@@ -275,11 +387,16 @@ mod tests {
     #[test]
     fn parses_overrides_safely() {
         let cfg = ServerConfig::parse_toml(
-            "port = 19000\ncollabo_id = 5\nsandbox_free_tickets = true\nenable_round_event = false\n",
+            "port = 19000\ncollabo_id = 5\nsandbox_free_tickets = true\nenable_round_event = false\nmultiplayer_mode = \"host\"\nhost_ip = \"26.1.2.3\"\nmatching_players = 4\nmax_ping_ms = 1500\ncabinet_seat = 1\n",
         );
         assert_eq!(cfg.port, 19000);
         assert_eq!(cfg.collabo_id, 5);
         assert!(cfg.sandbox_free_tickets);
         assert!(!cfg.enable_round_event);
+        assert_eq!(cfg.multiplayer_mode, MultiplayerMode::Host);
+        assert_eq!(cfg.host_ip, "26.1.2.3");
+        assert_eq!(cfg.matching_players, 4);
+        assert_eq!(cfg.max_ping_ms, 1500);
+        assert_eq!(cfg.cabinet_seat, 1);
     }
 }

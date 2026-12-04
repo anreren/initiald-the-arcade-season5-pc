@@ -19,6 +19,18 @@ if (Test-Path $CollabPak) {
     Write-Host "GameProject-WindowsNoEditor_99_P.pak removido." -ForegroundColor Green
 }
 
+$XeLanTa = "E:\IDACS5\App\DAC\WindowsNoEditor\GameProject\Plugins\XeLan\Content\XeLanConfigTA.ini"
+if (Test-Path $XeLanTa) {
+    Remove-Item -Path $XeLanTa -Force
+    Write-Host "XeLanConfigTA.ini removido." -ForegroundColor Green
+}
+
+$UserProfileYaml = Join-Path $LauncherDir "components\wal\userprofiles\alls\initial-d-the-arcade-season-5.yaml"
+if (Test-Path $UserProfileYaml) {
+    Remove-Item -Path $UserProfileYaml -Force
+    Write-Host "Userprofile multiplayer override removido." -ForegroundColor Green
+}
+
 $YamlPath = Join-Path $LauncherDir "components\wal\systemprofiles\alls\initial-d-the-arcade-season-5.yaml"
 if (Test-Path $YamlPath) {
     $content = Get-Content -Path $YamlPath -Raw
