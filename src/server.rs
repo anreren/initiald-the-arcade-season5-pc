@@ -313,10 +313,12 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
         );
     }
 
-    obj.insert(
-        "special_mode_data".into(),
-        build_boot_special_mode_data(start_dt, end_dt),
-    );
+    if cfg.special_story_type > 0 {
+        obj.insert(
+            "special_mode_data".into(),
+            build_boot_special_mode_data(cfg.special_story_type, start_dt, end_dt),
+        );
+    }
 
     if cfg.enable_timetrial_event {
         obj.insert(
@@ -415,7 +417,7 @@ mod tests {
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
         assert_eq!(resp["stamp_info"][0]["sheet_set"][0]["sheet_no"], 1);
         assert_eq!(resp["expansion_mode_data"][0]["content_id"], 3);
-        assert_eq!(resp["special_mode_data"]["story_type"], 39);
+        assert_eq!(resp["special_mode_data"]["story_type"], 7);
         assert_eq!(resp["timetrial_event_data"]["timetrial_event_id"], 1);
         assert_eq!(resp["stamp_info"].as_array().unwrap().len(), 1);
         assert_eq!(resp["battle_gift_event_master"].as_array().unwrap().len(), 1);

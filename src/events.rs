@@ -464,12 +464,13 @@ pub fn build_boot_timetrial_event(start_dt: u64, end_dt: u64) -> Value {
 }
 
 /// Builds Season 5 `special_mode_data` for `Boot/GetConfigData` (parser at RVA `0x797cd9`:
-/// `GetObjectField`, NOT an array). `story_type = 39` (0x27) matches `DT_SpecialModeSelectIcon.uexp`.
-pub fn build_boot_special_mode_data(start_dt: u64, end_dt: u64) -> Value {
+/// `GetObjectField`, NOT an array). Valid `story_type` values from `DT_StoryTypeData`:
+/// 2=MFG, 3=Bunta, 4=Toho, 5=Diva, 6=HotVersion, 7=Toho3.
+pub fn build_boot_special_mode_data(story_type: u32, start_dt: u64, end_dt: u64) -> Value {
     json!({
         "start_dt": start_dt,
         "end_dt": end_dt,
-        "story_type": 39,
+        "story_type": story_type,
         "latest_vs_type": 0
     })
 }

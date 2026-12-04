@@ -27,7 +27,17 @@ enable_round_event = true
 enable_timetrial_event = true
 enable_league_rewards = true
 
-# Expansion Mode Collab (aparece como modo especial no Mode Select!):
+# Special Mode ativo no Mode Select (extraido de DT_StoryTypeData do Season 5):
+#   0 = Desativado
+#   2 = MF Ghost (Story_02)
+#   3 = Bunta Challenge (Story_03)
+#   4 = Touhou Project (Story_04)
+#   5 = Hatsune Miku Project DIVA (Story_05)
+#   6 = Hot Version (Story_06)
+#   7 = Touhou Project 3 (Story_07 — padrao do Season 5)
+special_story_type = 7
+
+# Expansion Mode Collab:
 #   0 = Desativado
 #   3 = Kaiji Collab (03_SOZO — Chinchirorin + Mapa + Rivais, map_id = 0)
 #   4 = Touhou / Taiken Collab (04_TAIKEN — 6 Mapas, map_id = 0..5)
@@ -68,6 +78,7 @@ pub struct ServerConfig {
     pub enable_round_event: bool,
     pub enable_timetrial_event: bool,
     pub enable_league_rewards: bool,
+    pub special_story_type: u32,
     pub expansion_content_id: u32,
     pub expansion_map_id: u32,
     pub collabo_id: u32,
@@ -86,6 +97,7 @@ impl Default for ServerConfig {
             enable_round_event: true,
             enable_timetrial_event: true,
             enable_league_rewards: true,
+            special_story_type: 7, // Story_07 (Touhou Project 3)
             expansion_content_id: 3, // 03_SOZO (Kaiji Collab)
             expansion_map_id: 0,
             collabo_id: 12, // MFG_ANIME
@@ -153,6 +165,11 @@ impl ServerConfig {
                 "enable_league_rewards" => {
                     if let Some(b) = parse_bool(val) {
                         cfg.enable_league_rewards = b;
+                    }
+                }
+                "special_story_type" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.special_story_type = if n == 0 || (2..=7).contains(&n) { n } else { 7 };
                     }
                 }
                 "expansion_content_id" => {
