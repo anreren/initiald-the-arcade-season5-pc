@@ -44,6 +44,7 @@ static FN_TO_MODE_SELECT: AtomicUsize = AtomicUsize::new(0);
 static IN_SELECTION_SUBMENU: AtomicBool = AtomicBool::new(false);
 static REQUEST_BACK_TO_MODE_SELECT: AtomicBool = AtomicBool::new(false);
 static DISPATCHING_BACK: AtomicBool = AtomicBool::new(false);
+static LAST_SEQ_CLASS_IDX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 #[repr(C)]
 #[derive(Default)]
@@ -159,27 +160,31 @@ unsafe extern "C" fn hooked_process_event(
                 } else if cname == "BP_SeqGameMenu_C" {
                     let mut fbuf = [0u8; 64];
                     if let Some(fname) = read_fname(base, uobject_fname_index(func), &mut fbuf) {
+                        ACTIVE_GAME_MENU.store(obj as usize, Ordering::Release);
                         if fname == "ToSeqGameModeSelect" {
-                            ACTIVE_GAME_MENU.store(obj as usize, Ordering::Release);
                             FN_TO_MODE_SELECT.store(func as usize, Ordering::Release);
                             IN_SELECTION_SUBMENU.store(false, Ordering::Release);
+                            log_line("menu_patch: captured BP_SeqGameMenu_C::ToSeqGameModeSelect");
                         } else if fname == "ReceiveEndPlay" {
                             ACTIVE_GAME_MENU.store(0, Ordering::Release);
                             IN_SELECTION_SUBMENU.store(false, Ordering::Release);
+                        } else if !fname.contains("Tick") && !fname.contains("Ubergraph") {
+                            log_line(&format!("menu_patch: GameMenu::{fname}"));
                         }
                     }
                 } else if cname.starts_with("BP_Seq") {
+                    let cls_idx = uobject_fname_index(cls);
                     let mut fbuf = [0u8; 64];
                     if let Some(fname) = read_fname(base, uobject_fname_index(func), &mut fbuf) {
-                        if fname == "ReceiveBeginPlay" {
-                            log_line(&format!("menu_patch: enter {cname}"));
+                        if LAST_SEQ_CLASS_IDX.swap(cls_idx, Ordering::Relaxed) != cls_idx {
+                            log_line(&format!("menu_patch: seq -> {cname}::{fname}"));
                             if cname == "BP_SeqGameModeSelect_C" {
                                 IN_SELECTION_SUBMENU.store(false, Ordering::Release);
                             } else if is_selection_submenu(cname) {
                                 IN_SELECTION_SUBMENU.store(true, Ordering::Release);
                             }
-                        } else if fname == "ReceiveTick"
-                            && REQUEST_BACK_TO_MODE_SELECT.load(Ordering::Relaxed)
+                        }
+                        if REQUEST_BACK_TO_MODE_SELECT.load(Ordering::Relaxed)
                             && !DISPATCHING_BACK.swap(true, Ordering::AcqRel)
                         {
                             REQUEST_BACK_TO_MODE_SELECT.store(false, Ordering::Relaxed);
