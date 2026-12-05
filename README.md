@@ -70,12 +70,10 @@ Loaded transparently alongside the game with zero modification to original game 
 
 ### Windows
 1. Download the latest Windows package (`idacs5-pc-*-win64.zip`) from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases) and extract it.
-2. Copy `dxgi.dll` into your game folder at:
-   ```text
-   App\DAC\WindowsNoEditor\GameProject\Binaries\Win64\dxgi.dll
-   ```
-3. *(Optional)* Run `python scripts\build-collab-pak.py` to restore the Kaiji & Touhou/Taiken Expansion Modes, and `python scripts\extract-event-art.py` to extract event attract banners for the launcher.
-4. Open **`idacs5-launcher.exe`**, select your game folder in the **Game** tab, adjust Graphics / Multiplayer / Events, and click **PLAY**.
+2. Open **`idacs5-launcher.exe`**, select your game folder in the **Game** tab (e.g. `E:\IDACS5`), and click **Download Runtime** if you don't already have `InitialDLauncher` installed (downloads the official GPL-3.0 runtime into `%LOCALAPPDATA%\idacs5\runtime`).
+3. Ensure `dxgi.dll` is in `App\DAC\WindowsNoEditor\GameProject\Binaries\Win64\dxgi.dll` (if kept next to `idacs5-launcher.exe`, it is copied automatically on launch).
+4. *(Optional)* Run `python scripts\build-collab-pak.py` to restore Kaiji & Touhou/Taiken Expansion Modes, and `python scripts\extract-event-art.py` to extract event attract banners.
+5. Click **PLAY**.
 
 ### Linux / Steam Deck
 1. Download `idacs5-launcher-linux-x86_64` and `dxgi.dll` from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases).

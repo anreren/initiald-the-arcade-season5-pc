@@ -1,15 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 
 use eframe::egui::{self, Color32, ColorImage, Margin, RichText, Rounding, Stroke, TextureHandle, Vec2};
 
 use dxgi::launcher_cfg::{
     AaMethod, COLLABO_OPTIONS, EXPANSION_OPTIONS, GraphicsConfig, LauncherPaths,
-    SPECIAL_STORY_OPTIONS, WindowMode, detect_radmin_or_lan_ip, is_valid_game_root, launch_game,
-    open_firewall_ports, pick_folder_dialog, save_all_configs, set_multiplayer_preset,
+    SPECIAL_STORY_OPTIONS, WindowMode, auto_install_adjacent_dxgi, detect_radmin_or_lan_ip,
+    download_official_runtime, is_valid_game_root, launch_game, open_firewall_ports,
+    pick_folder_dialog, save_all_configs, set_multiplayer_preset,
 };
 #[cfg(not(windows))]
 use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
@@ -57,6 +60,7 @@ struct IdacLauncherApp {
     custom_runner_input: String,
     preview_focus: EventPreviewFocus,
     textures: HashMap<String, Option<TextureHandle>>,
+    runtime_dl_rx: Option<Receiver<Result<PathBuf, String>>>,
     status_msg: String,
     status_is_err: bool,
 }
@@ -67,9 +71,16 @@ impl IdacLauncherApp {
 
         let default_gfx = GraphicsConfig::default();
         let initial_paths = LauncherPaths::discover(&default_gfx);
-        #[allow(unused_mut)]
         let mut gfx = GraphicsConfig::load_or_default(&initial_paths.launcher_toml);
-        let paths = LauncherPaths::discover(&gfx);
+        let mut paths = LauncherPaths::discover(&gfx);
+        // Auto-select managed runtime folder (%LOCALAPPDATA%/idacs5/runtime) if present and default is missing
+        if !paths.initiald_launcher_exe.exists() && !paths.arcade_launcher_exe.exists() {
+            let managed = paths.app_dir.join("runtime");
+            if managed.exists() {
+                gfx.launcher_root = managed.to_string_lossy().into_owned();
+                paths = LauncherPaths::discover(&gfx);
+            }
+        }
         let srv = ServerConfig::load_or_create(&paths.server_toml);
         let detected_ip = detect_radmin_or_lan_ip();
         #[cfg(not(windows))]
@@ -95,8 +106,42 @@ impl IdacLauncherApp {
             custom_runner_input: String::new(),
             preview_focus: EventPreviewFocus::Expansion,
             textures: HashMap::new(),
+            runtime_dl_rx: None,
             status_msg: String::new(),
             status_is_err: false,
+        }
+    }
+
+    fn start_runtime_download(&mut self) {
+        if self.runtime_dl_rx.is_some() {
+            return;
+        }
+        let dest = self.paths.app_dir.join("runtime");
+        let (tx, rx) = mpsc::channel();
+        self.runtime_dl_rx = Some(rx);
+        self.set_ok("Downloading official runtime...");
+        thread::spawn(move || {
+            let res = download_official_runtime(&dest);
+            let _ = tx.send(res);
+        });
+    }
+
+    fn poll_runtime_download(&mut self) {
+        let done = self
+            .runtime_dl_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
+        if let Some(res) = done {
+            self.runtime_dl_rx = None;
+            match res {
+                Ok(dir) => {
+                    self.gfx.launcher_root = dir.to_string_lossy().into_owned();
+                    self.paths = LauncherPaths::discover(&self.gfx);
+                    let _ = self.gfx.save_to(&self.paths.launcher_toml);
+                    self.set_ok("Runtime installed");
+                }
+                Err(e) => self.set_err(e),
+            }
         }
     }
 
@@ -136,6 +181,15 @@ impl IdacLauncherApp {
 
     fn save_and_launch(&mut self) {
         if !self.save_all() {
+            return;
+        }
+        auto_install_adjacent_dxgi(&self.paths);
+        if cfg!(windows)
+            && !self.paths.initiald_launcher_exe.exists()
+            && !self.paths.arcade_launcher_exe.exists()
+        {
+            self.tab = Tab::Game;
+            self.start_runtime_download();
             return;
         }
         match launch_game(&self.gfx, &self.paths) {
@@ -321,6 +375,10 @@ fn open_path(path: &Path) {
 
 impl eframe::App for IdacLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_runtime_download();
+        if self.runtime_dl_rx.is_some() {
+            ctx.request_repaint();
+        }
         // === Slim Minimalist Sidebar ===
         egui::SidePanel::left("nav")
             .resizable(false)
@@ -590,29 +648,38 @@ impl IdacLauncherApp {
         surface().show(ui, |ui| {
             let has_rt = self.paths.initiald_launcher_exe.exists()
                 || self.paths.arcade_launcher_exe.exists();
+            let downloading = self.runtime_dl_rx.is_some();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("RUNTIME LAUNCHER").size(10.0).strong().color(TEXT_LO));
-                ui.label(
-                    RichText::new(if has_rt { "● Ready" } else { "● Not found" })
-                        .size(11.5)
-                        .color(if has_rt { OK_GREEN } else { WARN_AMBER }),
-                );
+                ui.label(RichText::new("RUNTIME").size(10.0).strong().color(TEXT_LO));
+                if downloading {
+                    ui.spinner();
+                    ui.label(RichText::new("Downloading...").size(11.5).color(WARN_AMBER));
+                } else {
+                    ui.label(
+                        RichText::new(if has_rt { "● Ready" } else { "● Not installed" })
+                            .size(11.5)
+                            .color(if has_rt { OK_GREEN } else { WARN_AMBER }),
+                    );
+                }
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.gfx.launcher_root)
-                        .hint_text(r"E:\InitialDLauncher")
-                        .desired_width(ui.available_width() - 160.0),
+                        .hint_text(r"%LOCALAPPDATA%\idacs5\runtime")
+                        .desired_width(ui.available_width() - 285.0),
                 );
                 if resp.changed() {
                     self.paths = LauncherPaths::discover(&self.gfx);
+                }
+                if ui.add_enabled(!downloading, egui::Button::new("Download Runtime")).clicked() {
+                    self.start_runtime_download();
                 }
                 if ui.button("Browse...").clicked() {
                     if let Some(chosen) = pick_folder_dialog(&self.gfx.launcher_root) {
                         self.gfx.launcher_root = chosen;
                         self.paths = LauncherPaths::discover(&self.gfx);
-                        self.set_ok("Runtime launcher folder updated");
+                        self.set_ok("Runtime folder updated");
                     }
                 }
                 if ui.small_button("Open").clicked() {

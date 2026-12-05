@@ -797,6 +797,107 @@ pub fn pick_folder_dialog(initial_dir: &str) -> Option<String> {
     }
 }
 
+/// Downloads and extracts the latest official `InitialDLauncher` runtime (GPL-3.0)
+/// from GitHub into `dest_dir` (e.g. `%LOCALAPPDATA%\idacs5\runtime` or `~/.local/share/idacs5/runtime`).
+/// Returns the resolved directory containing `initiald-launcher(.exe)`.
+pub fn download_official_runtime(dest_dir: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("Failed to create runtime directory: {e}"))?;
+
+    #[cfg(windows)]
+    {
+        let dest = dest_dir.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "$ErrorActionPreference = 'Stop'; \
+             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+             $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/akitaonrails/rea-teknoparrot-initial-d-series/releases/latest' -Headers @{{'User-Agent'='idacs5-launcher'}}; \
+             $asset = $rel.assets | Where-Object {{ $_.name -like '*windows-x86_64.zip' }} | Select-Object -First 1; \
+             if (-not $asset) {{ throw 'Windows runtime asset not found in latest release.' }}; \
+             $tmpZip = Join-Path $env:TEMP 'idacs5-runtime-win64.zip'; \
+             $tmpExt = Join-Path $env:TEMP 'idacs5-runtime-extract'; \
+             if (Test-Path $tmpExt) {{ Remove-Item -Recurse -Force $tmpExt }}; \
+             Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmpZip -UseBasicParsing; \
+             Expand-Archive -Path $tmpZip -DestinationPath $tmpExt -Force; \
+             $exe = Get-ChildItem -Path $tmpExt -Recurse -Filter 'initiald-launcher.exe' | Select-Object -First 1; \
+             $srcRoot = if ($exe) {{ $exe.DirectoryName }} else {{ $tmpExt }}; \
+             Copy-Item -Path (Join-Path $srcRoot '*') -Destination '{dest}' -Recurse -Force; \
+             Remove-Item -Force $tmpZip -ErrorAction SilentlyContinue; \
+             Remove-Item -Recurse -Force $tmpExt -ErrorAction SilentlyContinue"
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+            .output()
+            .map_err(|e| format!("Failed to start PowerShell downloader: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(if err.is_empty() {
+                "Runtime download failed.".into()
+            } else {
+                format!("Runtime download failed: {err}")
+            });
+        }
+        Ok(dest_dir.to_path_buf())
+    }
+
+    #[cfg(not(windows))]
+    {
+        let dest = dest_dir.to_string_lossy().replace('\'', "'\\''");
+        let sh = format!(
+            "set -e; \
+             URL=$(curl -fsSL -H 'User-Agent: idacs5-launcher' https://api.github.com/repos/akitaonrails/rea-teknoparrot-initial-d-series/releases/latest \
+               | grep -oE 'https://[^\"]+linux-x86_64\\.tar\\.gz' | head -n1); \
+             [ -n \"$URL\" ] || {{ echo 'Linux runtime asset not found' >&2; exit 1; }}; \
+             TMP=$(mktemp -d); \
+             curl -fL \"$URL\" -o \"$TMP/runtime.tar.gz\"; \
+             tar -xzf \"$TMP/runtime.tar.gz\" -C \"$TMP\"; \
+             BIN=$(find \"$TMP\" -maxdepth 3 -name 'initiald-launcher' -type f | head -n1); \
+             SRC=$([ -n \"$BIN\" ] && dirname \"$BIN\" || echo \"$TMP\"); \
+             mkdir -p '{dest}'; \
+             cp -a \"$SRC/.\" '{dest}/'; \
+             rm -rf \"$TMP\""
+        );
+        let out = Command::new("sh")
+            .args(["-c", &sh])
+            .output()
+            .map_err(|e| format!("Failed to start runtime downloader: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(if err.is_empty() {
+                "Runtime download failed.".into()
+            } else {
+                format!("Runtime download failed: {err}")
+            });
+        }
+        Ok(dest_dir.to_path_buf())
+    }
+}
+
+/// If `dxgi.dll` sits next to `idacs5-launcher(.exe)` and is missing from the runtime/game Win64 folder,
+/// copies it into place automatically so users don't have to install it manually.
+pub fn auto_install_adjacent_dxgi(paths: &LauncherPaths) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(dir) = exe.parent() else {
+        return;
+    };
+    let src = dir.join("dxgi.dll");
+    if !src.is_file() {
+        return;
+    }
+    if let Some(parent) = paths.dxgi_dll.parent() {
+        if parent.is_dir() && !paths.dxgi_dll.exists() {
+            let _ = fs::copy(&src, &paths.dxgi_dll);
+        }
+    }
+    if let Some(game_bin) = paths.game_exe.parent() {
+        let dst = game_bin.join("dxgi.dll");
+        if game_bin.is_dir() && !dst.exists() {
+            let _ = fs::copy(&src, &dst);
+        }
+    }
+}
+
 /// Launches Initial D THE ARCADE Season 5.
 /// - On Windows: invokes `initiald-launcher.exe --play ta5 --render <WxH>` for full SDL2 input.
 /// - On Linux: configures `WINEDLLOVERRIDES="dxgi=n,b"`, Esync/Fsync, selected Proton/Wine runner,
