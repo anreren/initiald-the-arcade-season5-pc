@@ -673,7 +673,7 @@ impl LauncherPaths {
             arcade_launcher_exe: PathBuf::from(&gfx.launcher_root).join(wal_bin),
             idacs5_log: app_dir.join("idacs5-pc.log"),
             game_log: run_dir.join("App/DAC/WindowsNoEditor/GameProject/Saved/Logs/GameProject.log"),
-            saves_dir: wal_base.join("saves"),
+            saves_dir: app_dir.clone(),
             event_art_dir: app_dir.join("event-art"),
             ue4_config_dir,
             runtime_dir,
