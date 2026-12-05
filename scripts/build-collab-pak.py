@@ -96,6 +96,8 @@ def patch_dt_story_type_uexp(raw: bytes, uasset_raw: bytes) -> bytes:
     st_idx = names.index("StoryType")
     dg_idx = names.index("DriverGrade")
     int_idx = names.index("IntProperty")
+    lt_special_idx = names.index("EStoryLimitedTime::Special")
+    lt_normal_idx = names.index("EStoryLimitedTime::Normal")
 
     buf = bytearray(raw)
     # 1. Unhide DisplayNo 99 -> 3, 4, 5, 6
@@ -136,9 +138,23 @@ def patch_dt_story_type_uexp(raw: bytes, uasset_raw: bytes) -> bytes:
         patched_dg += 1
         pos = idx + len(pat_dg)
 
+    # 4. Change EStoryLimitedTime::Special -> EStoryLimitedTime::Normal so Story_02..07
+    # are always visible in Single Story without needing to beat Main Story or run SpecialMode
+    pat_lt = struct.pack("<Q", lt_special_idx)
+    rep_lt = struct.pack("<Q", lt_normal_idx)
+    pos = 0
+    patched_lt = 0
+    while True:
+        idx = buf.find(pat_lt, pos)
+        if idx == -1:
+            break
+        buf[idx : idx + 8] = rep_lt
+        patched_lt += 1
+        pos = idx + 8
+
     print(
         f"  Patched DT_StoryTypeData.uexp: DisplayNo({patched_disp}), "
-        f"LockStoryType({patched_st}), BuntaGrade({patched_dg})"
+        f"LockStoryType({patched_st}), BuntaGrade({patched_dg}), LimitedTime({patched_lt})"
     )
     return bytes(buf)
 
@@ -211,9 +227,35 @@ def main():
     new_index += write_fstring(mount)
     new_index += struct.pack("<I", len(entries))
 
+    dt_uasset_entry = next(
+        (e for e in entries if e[0].endswith("DT_StoryTypeData.uasset")), None
+    )
+
     with src_pak.open("rb") as src, out_pak.open("wb") as dst:
+        dt_uasset_raw = (
+            decompress_entry(src, dt_uasset_entry[1], dt_uasset_entry[4], dt_uasset_entry[6], dt_uasset_entry[3], dt_uasset_entry[9])
+            if dt_uasset_entry
+            else None
+        )
+
         for fname, pos, comp_sz, uncomp_sz, comp_method, sha1, blocks, flags, cbs, meta_len in entries:
             new_pos = dst.tell()
+            if fname.endswith("DT_StoryTypeData.uexp") and dt_uasset_raw is not None:
+                raw_uexp = decompress_entry(src, pos, comp_method, blocks, uncomp_sz, meta_len)
+                patched = patch_dt_story_type_uexp(raw_uexp, dt_uasset_raw)
+                p_sha1 = hashlib.sha1(patched).digest()
+                p_sz = len(patched)
+                # Write uncompressed entry header (pos=0, comp_sz, uncomp_sz, method=0, sha1, flags=0, cbs=0) + data
+                entry_hdr = struct.pack("<QQQI", 0, p_sz, p_sz, 0) + p_sha1 + struct.pack("<BI", 0, 0)
+                dst.write(entry_hdr)
+                dst.write(patched)
+
+                new_index += write_fstring(fname)
+                new_index += struct.pack("<QQQI", new_pos, p_sz, p_sz, 0)
+                new_index += p_sha1
+                new_index += struct.pack("<BI", 0, 0)
+                continue
+
             src.seek(pos)
             dst.write(src.read(meta_len + comp_sz))
 
