@@ -1,75 +1,122 @@
 # IDACS5 PC (`initiald-the-arcade-season5-pc`)
 
-Native PC enhancement layer, embedded offline/multiplayer server, and standalone launcher for **Initial D THE ARCADE Season 5**.
+Native PC launcher, graphics configurator, offline & Radmin VPN multiplayer server, and gameplay enhancement layer for **Initial D THE ARCADE Season 5** on **Windows** and **Linux** (including Steam Deck).
 
-All patches run cleanly in memory or via additive, non-destructive override files — original game files are never modified.
+Everything runs non-destructively in memory or via additive override files — your original game files are never modified.
 
----
-
-## Features
-
-### Phase 1 — Native Physics & Stability (`dxgi.dll` proxy)
-- **Non-destructive `IndRun.dll` memory patches:**
-  - **Mid-race anti-tamper fix:** neutralizes mid-race steering/grip penalties (`+0x0e8a1`, `+0x1c54c`, `+0x2876f`).
-  - **Locked PC Physics (`SteerBrake = 0%`):** removes artificial steering-induced speed loss (`+0x27345`) while keeping Turn Authority and Drift/Corner Grip at 100% — hardcoded with no sliders to keep multiplayer fair.
-- **Infinite Menu Countdown Timers:** hooks `UObject::ProcessEvent` to freeze `BP_CountDownTimer_C::ReceiveTick` after a 2.5s grace period so menus never time out while still allowing input-unlock animations (such as Reward List `START Next`) to complete.
-
-### Phase 2 — Embedded Offline Server & Collab Restoration
-- **Zero external server required:** embedded HTTP server inside `dxgi.dll` (`127.0.0.1:18310`), transparently routed via `WS2_32.dll!connect`/`WSAConnect` IAT hook (`192.168.158.254:80 -> 127.0.0.1:18310`).
-- **PvE (Theory of the Street / 公道最速理論) unlocked:** fixes *"Unable to select because it is not the latest version."*
-- **Offline Events & Collabo Selector:** Play Stamp / Collab Rally (all 15 `EEventCollaboType` events), Battle Gift, Round Event, Time Trial Event, League Rewards, and persistent local **Teams** (`teams.json`).
-- **Hidden Expansion & Story Modes Restored:** `scripts/build-collab-pak.py` builds a non-destructive additive pak (`GameProject-WindowsNoEditor_99_P.pak`) restoring **Kaiji (`03_SOZO`)** and **Touhou / Taiken (`04_TAIKEN`, 6 maps)** without touching any original `.pak` files.
-
-### Phase 3 — Multiplayer (Radmin VPN / LAN) & Latency Tolerance
-- **Online PvP Matchmaking (`initiald-matching/regist` & `status`):**
-  - **Host mode** serves HTTP matchmaking on `0.0.0.0:18310` (only matching endpoints are exposed to peers; local saves stay restricted to loopback) plus an embedded **UDP Relay Server** (`0.0.0.0:18311`) implementing SEGA's 16-byte big-endian `FRelaySession` protocol.
-  - **Client mode** proxies only `initiald-matching/*` to the Host's Radmin VPN / LAN IP while keeping every player's save, cars, and events 100% local.
-- **Same-Cabinet In-Store PvP (`店内バトル`):** 1-click Cabinet Seat 1–4 configuration using non-destructive WAL `userprofiles` (`WAL_ALLS_DIPSW`/`WAL_ALLS_HOST`) and `XeLanConfigTA.ini` (UDP `32410`, `32411`, `32420`).
-- **Playable Without 0ms Ping:**
-  - Embedded dual UDP Echo responders (`127.0.0.1:18312` & `18313`) + local `domain_ping` so `cNetworkTestTool` always passes with `"GOOD"` (never `NAT-NG`).
-  - In-memory patch on `FLatencyCheckHandler` (`+0x7d08b6`) raising the hardcoded arcade **200 ms** round-trip cap to `max_ping_ms` (default **2000 ms**), plus relaxed `disconnect_offset`.
-
-### Native PC Launcher (`idacs5-launcher.exe`)
-Standalone Rust (`eframe`/`egui`) launcher with full configuration UI:
-- **Graphics (UE4):** Resolution presets (`720p`–`4K`) + custom size, Borderless / Fullscreen / Windowed, Resolution Scale (`50%`–`200%`), FPS Limit (`60`–`240` / Unlimited), VSync, Game Language (`en`/`ja`), 5 Quality Presets + all 8 UE4 Scalability groups, Anti-Aliasing Method (`Off`/`FXAA`/`TAA`/`MSAA`), Anisotropic Filtering (`1x`–`16x`), Sharpen, Motion Blur, Bloom, Ambient Occlusion, Depth of Field, and Lens Flare.
-- **Multiplayer & Cabinet:** 1-click Solo / Host / Client cards, auto-detected Radmin VPN IP with 1-click Copy, Cabinet Seat `0`–`4` selector, Max Ping slider, and 1-click Windows Firewall rule helper.
-- **Events & Collabs:** Dropdowns for all 16 Collabo events, Expansion Modes, Special Modes, Store Name, event toggles, Sandbox mode, Auto-Card, and Timewarp.
+> **Prebuilt downloads (Windows & Linux):** [Latest Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases)
 
 ---
 
-## Build & Install
+## Launcher Features (`idacs5-launcher`)
+
+A fast, standalone native Rust (`egui`) launcher with zero external runtime dependencies, organized into 5 tabs:
+
+### 1. Home (Overview & Quick Tools)
+- Live summary of your active **Resolution / FPS**, **Multiplayer / Cabinet Seat**, and **Active Collab / Events**.
+- Automatic health checks for `dxgi.dll`, `GameProject-WindowsNoEditor_99_P.pak`, and the runtime launcher.
+- One-click shortcuts to open your **Saves folder**, **IDACS5 PC log**, and **UE4 `GameProject.log`**.
+- Configurable game and launcher directories.
+
+### 2. Graphics (Full Unreal Engine 4 Configurator)
+Automatically writes `GameUserSettings.ini`, `Engine.ini` (preserving `[Core.System]`), and launch arguments:
+- **Display & Resolution:** One-click presets (`720p`, `900p`, `1080p`, `1440p`, `4K`) or custom width × height.
+- **Window Modes:** Borderless Fullscreen, Exclusive Fullscreen, or Windowed, plus `16:9` aspect ratio toggle.
+- **Performance:** Resolution Scale (`50%`–`200%` supersampling), FPS Limit (`60`, `90`, `120`, `144`, `240`, or Unlimited), and VSync.
+- **Game Language:** Switch between **English (`en`)** and **Japanese (`ja`)**.
+- **UE4 Scalability:** 5 quick presets (`Low`, `Medium`, `High`, `Epic`, `Ultra PC 150% SS`) plus individual controls for View Distance, Anti-Aliasing, Shadows, Post-Processing, Textures, Effects, Foliage, and Shading.
+- **Advanced Image Settings (`Engine.ini`):** Anti-Aliasing Method (`Off`, `FXAA`, `TAA`, `MSAA`), Anisotropic Filtering (`1x`–`16x`), Sharpen (`0.00`–`2.00`), Motion Blur, Bloom, Ambient Occlusion, Depth of Field, and Lens Flare.
+
+### 3. Multiplayer & Cabinet (In-Store PvP + Online Matchmaking)
+Play with friends over **Radmin VPN**, **ZeroTier**, or **local LAN** with zero external servers and without needing 0ms ping:
+- **One-Click Mode Cards:**
+  - **Solo (Offline):** Single-seat standalone mode.
+  - **Host (Cabinet 1 + Server):** Hosts both **Same-Cabinet In-Store PvP (`店内バトル`)** and **Online PvP Matchmaking** (`TCP 18310` + embedded **UDP Relay** on `UDP 18311`).
+  - **Client (Cabinet 2 / 3 / 4):** Connects to the Host's Radmin/LAN IP while keeping your own save, cars, and events 100% local.
+- **Radmin / LAN IP Helper:** Automatically detects your Radmin VPN (`26.x.x.x`) or LAN IP with a one-click **Copy My IP** button.
+- **Easy In-Store PvP Cabinet Setup:** Visual seat selector (`Disabled`, `Cabinet 1–4`) that automatically writes non-destructive WAL `userprofiles` (`DIPSW` / `HOST`) and `XeLanConfigTA.ini` (`UDP 32410, 32411, 32420`).
+- **Playable on Real-World Ping:**
+  - Built-in dual local UDP Echo/Ping responders so the game's NAT check always passes (`GOOD`, never `NAT-NG`).
+  - Adjustable **Max Ping Tolerance** slider (`200 ms`–`5000 ms`, default `2000 ms`) that patches the arcade's hardcoded 200 ms round-trip cap in memory, plus relaxed disconnect timeout.
+- **Firewall Helper:** One-click button to open the required TCP/UDP ports (Windows UAC prompt on Windows; `ufw` command hint on Linux).
+
+### 4. Events & Collabs
+Customize the embedded offline server (`idac-server.toml`) without editing config files manually:
+- **Collabo Event Selector:** Dropdown for all **15 Season 5 `EEventCollaboType` events** (MF Ghost Manga/Anime, Touhou Project 1/2/3, Kaiji, Wangan Midnight, Hatsune Miku Project DIVA, Hot Version, Like a Dragon, maimai, Lifeguard, Pop Team Epic, Quintessential Quintuplets, Initial D 20th Anniversary).
+- **Expansion Modes:** Enable **Kaiji (`03_SOZO`)**, **Touhou / Taiken (`04_TAIKEN`, 6 maps)**, or **Both simultaneously** (restored via additive `GameProject-WindowsNoEditor_99_P.pak`).
+- **Special Mode Selector:** Optional Special Story override (`Story_02`–`Story_07`).
+- **Event Toggles:** Play Stamp / Collab Rally, Battle Gift, Round Event, Time Trial Event, League Rewards, and optional **Sandbox Mode** (auto-refills Full-Tune/Dress-Up/Avatar tickets & Cash).
+- **Arcade Extras:** Custom **Store Name** (for teams/cabinet), **Auto-Touch Aime Card**, and **Skip Maintenance Hours (Timewarp)**.
+
+### 5. Proton / Wine (Linux & Steam Deck)
+Full native Linux runtime management:
+- **Auto-Detection:** Automatically scans **Steam official Proton** (native & Flatpak Steam, including extra libraries in `libraryfolders.vdf` such as Steam Deck SD cards), **GE-Proton / `compatibilitytools.d`**, **Lutris**, **Heroic**, **Bottles**, and **System Wine**.
+- **Add Custom Proton / Wine:** Add any custom Proton/Wine directory (e.g. `~/GE-Proton9-20`) or direct executable path (e.g. `/opt/wine-staging/bin/wine`), with validation, persistence, and easy removal.
+- **Automatic DLL Override & Tuning:** Automatically injects `WINEDLLOVERRIDES="dxgi=n,b"`, manages `STEAM_COMPAT_DATA_PATH` / `WINEPREFIX`, and provides toggles for **Esync**, **Fsync**, and **Gamescope**.
+
+---
+
+## Built-In Game Enhancements (`dxgi.dll`)
+
+Loaded transparently alongside the game with zero modification to original game files:
+- **Mid-race anti-tamper fix:** Neutralizes arcade environment penalties that degrade steering/grip mid-race.
+- **Fair, locked PC physics (`SteerBrake = 0%`):** Removes artificial steering-induced speed loss while keeping Turn Authority and Drift/Corner Grip at 100% — hardcoded with no sliders so multiplayer stays fair.
+- **Infinite Menu Timers:** Freezes menu countdown timers after a 2.5-second grace period so you never get kicked out of customization or reward screens.
+- **Embedded Offline & Matchmaking Server:** Unlocks **Theory of the Street (PvE)**, **Time Attack Event**, **Play Stamp**, **Round Event**, **Battle Gift**, **League Rewards**, and **persistent local Teams** (`teams.json`) — all 100% compatible with existing saves.
+
+---
+
+## Quick Start
+
+### Windows
+1. Download `idacs5-pc-v0.3.1-win64.zip` from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases) and extract it.
+2. Copy `dxgi.dll` to:
+   ```text
+   %LOCALAPPDATA%\rea-initiald\wal\run\alls\initial-d-the-arcade-season-5\App\DAC\WindowsNoEditor\GameProject\Binaries\Win64\dxgi.dll
+   ```
+3. *(Optional, restores Kaiji + Touhou/Taiken Expansion Modes)* Run:
+   ```powershell
+   python scripts\build-collab-pak.py
+   ```
+4. Open **`idacs5-launcher.exe`**, adjust your Graphics, Multiplayer/Cabinet, and Events, and click **PLAY NOW**.
+
+### Linux / Steam Deck
+1. Download `idacs5-launcher-linux-x86_64` (and `dxgi.dll` from the release) from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases).
+2. Place `dxgi.dll` in the game's `Binaries/Win64/` folder.
+3. Make the launcher executable and run it:
+   ```bash
+   chmod +x idacs5-launcher-linux-x86_64
+   ./idacs5-launcher-linux-x86_64
+   ```
+4. Open the **Proton / Wine** tab to pick an auto-detected Proton/Wine version (or add a custom path), configure your settings, and click **PLAY NOW**.
+
+### Playing Multiplayer (Radmin VPN / LAN)
+1. Connect all players to the same **Radmin VPN** room (or local LAN).
+2. **Host (PC 1):** Open **Multiplayer & Cabinet** -> select **Host (Cabinet 1 + Server)** -> click **Copy My IP** -> click **Open Firewall Ports** (TCP `18310`, UDP `18311, 32410, 32411, 32420`) -> **PLAY NOW**.
+3. **Clients (PC 2–4):** Open **Multiplayer & Cabinet** -> select **Client (Cabinet 2 / 3 / 4)** -> paste the Host's IP -> pick a unique Cabinet number (`2`, `3`, or `4`) -> **PLAY NOW**.
+
+---
+
+## Building from Source
 
 ### Requirements
 - Rust toolchain (`cargo`)
-- Python 3 (for `scripts/build-collab-pak.py`)
-- Initial D THE ARCADE Season 5 set up with `InitialDLauncher`
+- On Linux: `libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev`
 
-### Quick Install
+### Commands
 ```powershell
+# Windows: build & install dxgi.dll + idacs5-launcher.exe + collab pak
 .\scripts\install.ps1
-```
-This builds `dxgi.dll` and `idacs5-launcher.exe` in release mode, installs `dxgi.dll`, builds the additive collab `.pak`, and places `idacs5-launcher.exe` in the repository root.
 
-### Uninstall
-```powershell
+# Windows: uninstall all overrides cleanly
 .\scripts\uninstall.ps1
-```
 
-### Run Tests
-```powershell
+# Linux: build native launcher binary
+cargo build --release --bin idacs5-launcher --features launcher
+
+# Run unit & integration tests
 cargo test
 ```
-
----
-
-## Multiplayer Quick Start (Radmin VPN / LAN)
-
-1. Connect all players to the same **Radmin VPN** network (or local LAN).
-2. Open **`idacs5-launcher.exe`** -> **Multiplayer & Cabinet**:
-   - **Host (PC 1):** Select **Host (Cabinet 1 + Server)**, click **Copy My IP**, and optionally click **Open Windows Firewall Ports (Admin)** (TCP `18310`, UDP `18311, 32410, 32411, 32420`).
-   - **Clients (PC 2–4):** Select **Client (Cabinet 2 / 3 / 4)**, paste the Host's Radmin IP, pick a unique Cabinet number (`2`, `3`, or `4`), and click **PLAY NOW**.
-
-*(CLI alternative: `.\scripts\multiplayer-setup.ps1 -Mode host` / `-Mode client -HostIp <IP> -Seat 2` / `-Mode solo`.)*
 
 ---
 
