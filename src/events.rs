@@ -371,6 +371,7 @@ pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> 
         ],
         "sheet_design": sheet_design,
         "sheet_stamp": sheet_stamp,
+        "sheet_prohibitfreeplaystampcount": 0,
         "sheet_set": [
             {
                 "sheet_no": 1,
@@ -380,6 +381,15 @@ pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> 
                         "reward_setting_masu": 1,
                         "reward_category_a": 1,
                         "reward_type_a": 5000,
+                        "reward_category_b": 5,
+                        "reward_type_b": 1,
+                        "reward_is_pickup": 0,
+                        "reward_pickup_display_name": ""
+                    },
+                    {
+                        "reward_setting_masu": 2,
+                        "reward_category_a": 3,
+                        "reward_type_a": 2,
                         "reward_category_b": 0,
                         "reward_type_b": 0,
                         "reward_is_pickup": 0,
@@ -387,8 +397,8 @@ pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> 
                     },
                     {
                         "reward_setting_masu": 3,
-                        "reward_category_a": 2,
-                        "reward_type_a": 200,
+                        "reward_category_a": 21,
+                        "reward_type_a": 418,
                         "reward_category_b": 0,
                         "reward_type_b": 0,
                         "reward_is_pickup": 0,
@@ -396,19 +406,28 @@ pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> 
                     },
                     {
                         "reward_setting_masu": 5,
-                        "reward_category_a": 3,
-                        "reward_type_a": 200,
-                        "reward_category_b": 0,
-                        "reward_type_b": 0,
+                        "reward_category_a": 18,
+                        "reward_type_a": 117,
+                        "reward_category_b": 5,
+                        "reward_type_b": 2,
                         "reward_is_pickup": 1,
                         "reward_pickup_display_name": "COLLAB BONUS"
                     },
                     {
-                        "reward_setting_masu": 10,
-                        "reward_category_a": 1,
-                        "reward_type_a": 20000,
+                        "reward_setting_masu": 7,
+                        "reward_category_a": 34,
+                        "reward_type_a": 1,
                         "reward_category_b": 0,
                         "reward_type_b": 0,
+                        "reward_is_pickup": 0,
+                        "reward_pickup_display_name": ""
+                    },
+                    {
+                        "reward_setting_masu": 10,
+                        "reward_category_a": 7,
+                        "reward_type_a": 9,
+                        "reward_category_b": 1,
+                        "reward_type_b": 20000,
                         "reward_is_pickup": 1,
                         "reward_pickup_display_name": "SHEET COMPLETE"
                     }
@@ -463,30 +482,148 @@ pub fn build_boot_expansion_mode_data(cfg: &ServerConfig, start_dt: u64, end_dt:
     Value::Array(list)
 }
 
-/// Builds Season 5 `round_event` for `Boot/GetConfigData` (parser at RVA `0x77ada2`).
+/// Builds Season 5 `round_event` for `Boot/GetConfigData` (parser at RVA `0x77ada2`)
+/// with real VS-count milestone rewards ported from Artemis (`round_S3R1.json`).
 pub fn build_boot_round_event(start_dt: u64, end_dt: u64) -> Value {
     json!([{
         "round_event_id": 1,
         "round_event_nm": "IDACS5 PC ROUND 1",
         "start_dt": start_dt,
         "end_dt": end_dt,
-        "round_start_rank": 1,
+        "round_start_rank": 11,
         "random_hidden_flag": 0,
-        "save_filename": ""
+        "save_filename": "",
+        "vscount": [
+            {
+                "reward_upper_limit": 10,
+                "reward_lower_limit": 10,
+                "reward": [{ "reward_category": 21, "reward_type": 34 }]
+            },
+            {
+                "reward_upper_limit": 40,
+                "reward_lower_limit": 40,
+                "reward": [{ "reward_category": 21, "reward_type": 35 }]
+            },
+            {
+                "reward_upper_limit": 60,
+                "reward_lower_limit": 60,
+                "reward": [{ "reward_category": 7, "reward_type": 9 }]
+            },
+            {
+                "reward_upper_limit": 120,
+                "reward_lower_limit": 120,
+                "reward": [{ "reward_category": 21, "reward_type": 317 }]
+            },
+            {
+                "reward_upper_limit": 160,
+                "reward_lower_limit": 160,
+                "reward": [{ "reward_category": 21, "reward_type": 370 }]
+            }
+        ]
     }])
 }
 
 /// Builds Season 5 `timetrial_event_data` for `Boot/GetConfigData` (parser at RVA `0x797eef`:
-/// `GetObjectField`, NOT an array).
+/// `GetObjectField`, NOT an array) with the full 26-tier point curve & milestone rewards
+/// ported from Artemis (`timetrial/*.json`).
 pub fn build_boot_timetrial_event(start_dt: u64, end_dt: u64) -> Value {
     json!({
-        "timetrial_event_id": 1,
+        "timetrial_event_id": 5,
         "name": "IDACS5 PC TIME ATTACK EVENT",
         "start_dt": start_dt,
         "end_dt": end_dt,
-        "course_id": 0,
-        "point": []
+        "course_id": 18,
+        "point": [
+            50, 80, 80, 80, 80,
+            100, 100, 100, 100,
+            120, 120, 120, 120,
+            140, 140, 140, 140,
+            160, 160, 160, 160,
+            180, 180, 180, 180,
+            200
+        ],
+        "reward": [
+            {
+                "point": 500,
+                "reward_category_a": 21,
+                "reward_type_a": 496,
+                "reward_category_b": 5,
+                "reward_type_b": 1
+            },
+            {
+                "point": 1000,
+                "reward_category_a": 21,
+                "reward_type_a": 497,
+                "reward_category_b": 3,
+                "reward_type_b": 2
+            },
+            {
+                "point": 1500,
+                "reward_category_a": 18,
+                "reward_type_a": 117,
+                "reward_category_b": 34,
+                "reward_type_b": 1
+            }
+        ]
     })
+}
+
+/// Builds Season 5 `battle_gift_event_master` for `Boot/GetConfigData` with full drop table
+/// (`gift_data`) ported from Artemis (`battle_gift/touhou_1st.json`).
+pub fn build_boot_battle_gift_event(start_dt: u64, end_dt: u64) -> Value {
+    let drops: &[(u32, u32, u32, u32, u32)] = &[
+        // (gift_id, reward_category, reward_type, rarity, first_distribution_rate)
+        (0, 21, 418, 3, 60),
+        (1, 21, 419, 2, 20),
+        (2, 21, 423, 3, 60),
+        (3, 21, 422, 2, 20),
+        (4, 21, 427, 3, 60),
+        (5, 21, 426, 2, 20),
+    ];
+    let gift_data: Vec<Value> = drops
+        .iter()
+        .map(|&(gid, cat, typ, rarity, rate)| {
+            json!({
+                "gift_id": gid,
+                "battle_gift_event_id": 2,
+                "reward_category": cat,
+                "reward_type": typ,
+                "rarity": rarity,
+                "cash_rate": 0,
+                "customize_point_rate": 0,
+                "avatar_point_rate": 0,
+                "first_distribution_rate": rate
+            })
+        })
+        .collect();
+
+    json!([{
+        "battle_gift_event_id": 2,
+        "event_nm": "IDACS5 PC BATTLE GIFT",
+        "start_dt": start_dt,
+        "end_dt": end_dt,
+        "mode_id": 1,
+        "delivery_type": 1,
+        "gift_data": gift_data
+    }])
+}
+
+/// Builds `number_lottery_data` (License Plate Jackpot) ported from Artemis (`boot_controller.py`),
+/// awarding Full-Tune Ticket Fragments (`reward_category = 34`) for matching plate numbers.
+pub fn build_boot_number_lottery() -> Value {
+    let entries: Vec<Value> = (0..10u32)
+        .map(|i| {
+            json!({
+                "m_number_lottery_win_number_no": 10 + i,
+                "m_number_lottery_schedule_no": 1,
+                "win_number": i * 1111,
+                "reward_category": 34,
+                "reward_type": 1,
+                "end_dt": 0
+            })
+        })
+        .collect();
+    Value::Array(entries)
 }
 
 /// Builds Season 5 `special_mode_data` for `Boot/GetConfigData` (parser at RVA `0x797cd9`:

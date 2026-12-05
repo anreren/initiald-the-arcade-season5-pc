@@ -10,10 +10,10 @@ use eframe::egui::{self, Color32, ColorImage, Margin, RichText, Rounding, Stroke
 
 use dxgi::launcher_cfg::{
     APP_VERSION, AaMethod, COLLABO_OPTIONS, EXPANSION_OPTIONS, GraphicsConfig, LauncherPaths,
-    ReleaseInfo, SPECIAL_STORY_OPTIONS, WindowMode, apply_github_update,
-    auto_install_adjacent_dxgi, check_github_update, cleanup_old_update_binary,
-    detect_radmin_or_lan_ip, download_official_runtime, is_valid_game_root, launch_game,
-    open_firewall_ports, pick_folder_dialog, save_all_configs, set_multiplayer_preset,
+    ReleaseInfo, WindowMode, apply_github_update, auto_install_adjacent_dxgi, check_github_update,
+    cleanup_old_update_binary, detect_radmin_or_lan_ip, download_official_runtime,
+    is_valid_game_root, launch_game, open_firewall_ports, pick_folder_dialog, save_all_configs,
+    set_multiplayer_preset,
 };
 #[cfg(not(windows))]
 use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
@@ -46,7 +46,6 @@ enum Tab {
 enum EventPreviewFocus {
     Collabo,
     Expansion,
-    Special,
 }
 
 struct IdacLauncherApp {
@@ -317,46 +316,6 @@ impl IdacLauncherApp {
                             "Touhou Vinyls, Underneon & BGM",
                             "All 6 Taiken Event Maps",
                         ],
-                    ),
-                }
-            }
-            EventPreviewFocus::Special if self.srv.special_story_type > 0 => {
-                match self.srv.special_story_type {
-                    2 => (
-                        "special_2.png",
-                        "MF Ghost".into(),
-                        "Special Story",
-                        &["MFG Rivals & Courses", "Keychains & Meters", "MFG BGM & Titles"],
-                    ),
-                    3 => (
-                        "special_3.png",
-                        "Bunta Challenge".into(),
-                        "Special Story",
-                        &["High-Difficulty Bunta Races", "Exclusive Titles & Avatars", "Bonus Cash & EXP"],
-                    ),
-                    4 => (
-                        "special_4.png",
-                        "Touhou Project".into(),
-                        "Special Story",
-                        &["Touhou Stickers & Gauges", "Collab BGM & Avatars", "Exclusive Titles"],
-                    ),
-                    5 => (
-                        "special_5.png",
-                        "Hatsune Miku Project DIVA".into(),
-                        "Special Story",
-                        &["DIVA Gauges & Stickers", "Vocaloid BGM Tracks", "Miku Avatar Items"],
-                    ),
-                    6 => (
-                        "special_6.png",
-                        "Hot Version".into(),
-                        "Special Story",
-                        &["FF / FR / 4WD Class Battles", "Hot Version Titles & Meters", "Bonus Tuning Rewards"],
-                    ),
-                    _ => (
-                        "special_7.png",
-                        "Touhou Project 3".into(),
-                        "Special Story",
-                        &["Gunma / Tochigi / Kanagawa Battles", "Touhou 3 Vinyls & BGM", "Exclusive Stands"],
                     ),
                 }
             }
@@ -1130,26 +1089,6 @@ impl IdacLauncherApp {
                     }
                     ui.end_row();
 
-                    ui.label("Special");
-                    let cur_s = SPECIAL_STORY_OPTIONS
-                        .iter()
-                        .find(|(id, _)| *id == self.srv.special_story_type)
-                        .map(|(_, s)| *s)
-                        .unwrap_or("Disabled");
-                    let prev_s = self.srv.special_story_type;
-                    egui::ComboBox::from_id_salt("s_cb")
-                        .width(210.0)
-                        .selected_text(cur_s)
-                        .show_ui(ui, |ui| {
-                            for &(id, label) in SPECIAL_STORY_OPTIONS {
-                                ui.selectable_value(&mut self.srv.special_story_type, id, label);
-                            }
-                        });
-                    if self.srv.special_story_type != prev_s {
-                        self.preview_focus = EventPreviewFocus::Special;
-                    }
-                    ui.end_row();
-
                     ui.label("Store Name");
                     ui.add(egui::TextEdit::singleline(&mut self.srv.store_name).desired_width(210.0));
                     ui.end_row();
@@ -1178,7 +1117,6 @@ impl IdacLauncherApp {
                     ui.label(RichText::new(badge).size(10.5).strong().color(ACCENT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         for (f, lbl) in [
-                            (EventPreviewFocus::Special, "Special"),
                             (EventPreviewFocus::Expansion, "Expansion"),
                             (EventPreviewFocus::Collabo, "Collabo"),
                         ] {

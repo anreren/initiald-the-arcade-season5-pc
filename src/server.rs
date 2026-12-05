@@ -14,8 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::events::{
-    EventStore, build_boot_expansion_mode_data, build_boot_gacha_data, build_boot_round_event,
-    build_boot_special_mode_data, build_boot_stamp_info, build_boot_timetrial_event,
+    EventStore, build_boot_battle_gift_event, build_boot_expansion_mode_data,
+    build_boot_gacha_data, build_boot_number_lottery, build_boot_round_event,
+    build_boot_stamp_info, build_boot_timetrial_event,
 };
 use crate::matching::MatchingHub;
 use crate::server_config::{
@@ -401,12 +402,12 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
         );
     }
 
-    if cfg.special_story_type > 0 {
-        obj.insert(
-            "special_mode_data".into(),
-            build_boot_special_mode_data(cfg.special_story_type, start_dt, end_dt),
-        );
-    }
+    // Note: Legacy Season 2/3 SpecialMode menus (special_mode_data) were removed from Season 5's
+    // PAK and cause a black screen (`RequestAsyncLoad called with empty or only null assets!`).
+    // Story_02..06 remain playable cleanly in Single Story via GameProject-WindowsNoEditor_99_P.pak.
+
+    // License Plate Number Lottery (Jackpot -> Full-Tune Ticket Fragments)
+    obj.insert("number_lottery_data".into(), build_boot_number_lottery());
 
     if cfg.enable_timetrial_event {
         obj.insert(
@@ -418,11 +419,7 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     if cfg.enable_battle_gift_event {
         obj.insert(
             "battle_gift_event_master".into(),
-            json!([{
-                "battle_gift_event_id": 1,
-                "start_dt": start_dt,
-                "end_dt": end_dt
-            }]),
+            build_boot_battle_gift_event(start_dt, end_dt),
         );
     }
 
@@ -506,10 +503,13 @@ mod tests {
         assert_eq!(resp["collabo_id"], 12);
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
         assert_eq!(resp["stamp_info"][0]["sheet_set"][0]["sheet_no"], 1);
-        assert_eq!(resp["timetrial_event_data"]["timetrial_event_id"], 1);
+        assert_eq!(resp["timetrial_event_data"]["timetrial_event_id"], 5);
+        assert_eq!(resp["timetrial_event_data"]["point"].as_array().unwrap().len(), 26);
+        assert_eq!(resp["timetrial_event_data"]["reward"].as_array().unwrap().len(), 3);
+        assert_eq!(resp["number_lottery_data"].as_array().unwrap().len(), 10);
         assert_eq!(resp["stamp_info"].as_array().unwrap().len(), 1);
-        assert_eq!(resp["battle_gift_event_master"].as_array().unwrap().len(), 1);
-        assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);
+        assert_eq!(resp["battle_gift_event_master"][0]["gift_data"].as_array().unwrap().len(), 6);
+        assert_eq!(resp["round_event"][0]["vscount"].as_array().unwrap().len(), 5);
         assert_eq!(resp["league_flag"], 1);
     }
 
