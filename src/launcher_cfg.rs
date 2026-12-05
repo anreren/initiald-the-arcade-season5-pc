@@ -567,17 +567,20 @@ pub fn build_wal_userprofile_yaml(gfx: &GraphicsConfig, srv: &ServerConfig) -> S
 }
 
 /// Generates `XeLanConfigTA.ini` content for In-Store PvP (`cabinet_seat` 1..4), or `None` for Solo (`0`).
+/// When `host_ip` is provided, BOTH Host (Seat 1) and Clients (Seat 2..4) use direct unicast
+/// (`FIND_TYPE=1`, `LAN_SERVER_IP=<host_ip>`) so Windows does not bind Seat 1 to a virtual
+/// WSL/Hyper-V adapter (e.g. `172.x.x.x`) via `255.255.255.255` broadcast.
 pub fn build_xelan_ta_ini(srv: &ServerConfig) -> Option<String> {
     if srv.cabinet_seat == 0 {
         return None;
     }
     let seat = srv.cabinet_seat.min(4);
     let is_lan_server = if seat == 1 { 1 } else { 0 };
-    let find_type = if seat == 1 { 0 } else { 1 };
-    let server_ip = if seat == 1 || srv.host_ip.trim().is_empty() {
-        "255.255.255.255"
+    let ip = srv.host_ip.trim();
+    let (find_type, server_ip) = if !ip.is_empty() {
+        (1, ip)
     } else {
-        srv.host_ip.trim()
+        (0, "255.255.255.255")
     };
     Some(format!(
         "; Managed by IDACS5 PC Launcher — Seat {seat} ({})\r\n\
@@ -607,6 +610,7 @@ pub struct LauncherPaths {
     pub dxgi_dll: PathBuf,
     pub collab_pak: PathBuf,
     pub xelan_ta_ini: PathBuf,
+    pub wal_xelan_ta_ini: PathBuf,
     pub initiald_launcher_exe: PathBuf,
     pub arcade_launcher_exe: PathBuf,
     pub idacs5_log: PathBuf,
@@ -671,6 +675,8 @@ impl LauncherPaths {
             ),
             xelan_ta_ini: PathBuf::from(&gfx.game_root)
                 .join("App/DAC/WindowsNoEditor/GameProject/Plugins/XeLan/Content/XeLanConfigTA.ini"),
+            wal_xelan_ta_ini: run_dir
+                .join("App/DAC/WindowsNoEditor/GameProject/Plugins/XeLan/Content/XeLanConfigTA.ini"),
             initiald_launcher_exe: PathBuf::from(&gfx.launcher_root).join(launcher_bin),
             arcade_launcher_exe: PathBuf::from(&gfx.launcher_root).join(wal_bin),
             idacs5_log: app_dir.join("idacs5-pc.log"),
@@ -720,16 +726,18 @@ pub fn save_all_configs(
     fs::write(&paths.wal_userprofile_yaml, build_wal_userprofile_yaml(gfx, srv))
         .map_err(|e| format!("Failed to save userprofile YAML: {e}"))?;
 
-    // XeLanConfigTA.ini (non-destructive InStore PvP override)
-    if let Some(ini) = build_xelan_ta_ini(srv) {
-        if let Some(parent) = paths.xelan_ta_ini.parent() {
-            if parent.exists() {
-                fs::write(&paths.xelan_ta_ini, ini)
-                    .map_err(|e| format!("Failed to save XeLanConfigTA.ini: {e}"))?;
+    // XeLanConfigTA.ini (non-destructive InStore PvP override in both game_root and WAL run_dir)
+    for target in [&paths.xelan_ta_ini, &paths.wal_xelan_ta_ini] {
+        if let Some(ref ini) = build_xelan_ta_ini(srv) {
+            if let Some(parent) = target.parent() {
+                if parent.exists() {
+                    fs::write(target, ini)
+                        .map_err(|e| format!("Failed to save XeLanConfigTA.ini: {e}"))?;
+                }
             }
+        } else if target.exists() {
+            let _ = fs::remove_file(target);
         }
-    } else if paths.xelan_ta_ini.exists() {
-        let _ = fs::remove_file(&paths.xelan_ta_ini);
     }
 
     Ok(())
