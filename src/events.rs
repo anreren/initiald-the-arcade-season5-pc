@@ -739,6 +739,76 @@ pub fn build_boot_gacha_data(start_dt: u64, end_dt: u64) -> Value {
     })
 }
 
+/// Builds an enriched `Boot/getTimereleaseData` response by reading the game's own
+/// `TimeReleaseDefault/TimeReleaseData.bin` (preserving 100% of Season 5 cars, courses,
+/// parts, menus, and music lists untouched) and appending all `Story_01..07` chapters
+/// from `DT_Story_0X_Chapter` so `Story_02..07` appear in Single Story immediately.
+pub fn build_boot_timerelease_data(fallback_upstream: Value) -> Value {
+    let mut base = load_default_timerelease_json().unwrap_or(fallback_upstream);
+    let Some(obj) = base.as_object_mut() else {
+        return base;
+    };
+    obj.insert("status_code".into(), json!("0"));
+
+    // Exact (StoryTypeID, ChapterID) table from DT_Story_01..07_Chapter.uexp
+    let all_story_chapters: &[(u32, &[u32])] = &[
+        (1, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 29, 30, 31, 32, 33, 34, 35]),
+        (2, &[10, 11, 12, 13, 14]),
+        (3, &[15, 16, 17, 18, 20, 21, 22, 44, 45, 49, 50, 51]),
+        (4, &[23, 24, 25, 26, 27, 28]),
+        (5, &[36, 37, 38]),
+        (6, &[39, 40, 41, 42, 43]),
+        (7, &[46, 47, 48]),
+    ];
+
+    let mut chapter_list = Vec::new();
+    for &(story, chapters) in all_story_chapters {
+        for &ch in chapters {
+            chapter_list.push(json!({
+                "timerelease_story": story,
+                "timerelease_chapter": ch
+            }));
+        }
+    }
+    obj.insert("chapter_list".into(), Value::Array(chapter_list));
+    base
+}
+
+fn load_default_timerelease_json() -> Option<Value> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        // .../GameProject/Binaries/Win64/GameProject-Win64-Shipping.exe
+        // -> .../GameProject/Content/IND/TimeReleaseDefault/TimeReleaseData.bin
+        if let Some(gp) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+            candidates.push(gp.join("Content/IND/TimeReleaseDefault/TimeReleaseData.bin"));
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(local)
+                .join("rea-initiald/wal/run/alls/initial-d-the-arcade-season-5/App/DAC/WindowsNoEditor/GameProject/Content/IND/TimeReleaseDefault/TimeReleaseData.bin"),
+        );
+    }
+    for path in candidates {
+        if let Ok(bytes) = fs::read(&path) {
+            if let Some(start) = bytes.iter().position(|&b| b == b'{') {
+                let slice = &bytes[start..];
+                let end = slice
+                    .iter()
+                    .rposition(|&b| b == b'}')
+                    .map(|i| i + 1)
+                    .unwrap_or(slice.len());
+                if let Ok(val) = serde_json::from_slice::<Value>(&slice[..end]) {
+                    if val.is_object() {
+                        return Some(val);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

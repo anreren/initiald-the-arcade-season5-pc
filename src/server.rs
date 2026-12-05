@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::events::{
     EventStore, build_boot_battle_gift_event, build_boot_expansion_mode_data,
     build_boot_gacha_data, build_boot_number_lottery, build_boot_round_event,
-    build_boot_stamp_info, build_boot_timetrial_event,
+    build_boot_stamp_info, build_boot_timerelease_data, build_boot_timetrial_event,
 };
 use crate::matching::MatchingHub;
 use crate::server_config::{
@@ -255,6 +255,13 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
             let end_dt: u64 = 2_147_483_647;
             resp = build_boot_gacha_data(start_dt, end_dt);
             log_line(&format!("server: served Season 5 avatar gacha pool for {path}"));
+        } else if (category == "boot" && endpoint == "gettimereleasedata")
+            || endpoint == "gettimereleasedata"
+        {
+            resp = build_boot_timerelease_data(resp);
+            log_line(&format!(
+                "server: served enriched TimeReleaseData (Story_01..07 unlocked) for {path}"
+            ));
         } else if (category == "user" && endpoint == "getdata") || endpoint == "getdata" {
             let team_store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
             let event_store = state.events.lock().unwrap_or_else(|e| e.into_inner());
@@ -365,11 +372,13 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     } else {
         cfg.timerelease_avatar_gacha_no
     };
-    obj.insert(
-        "time_release_number".into(),
-        json!(cfg.timerelease_no.to_string()),
-    );
-    obj.insert("timerelease_no".into(), json!(cfg.timerelease_no));
+    let tr_ver = if cfg.timerelease_no == 0 {
+        102
+    } else {
+        cfg.timerelease_no
+    };
+    obj.insert("time_release_number".into(), json!(tr_ver.to_string()));
+    obj.insert("timerelease_no".into(), json!(tr_ver));
     obj.insert("timerelease_avatar_gacha_no".into(), json!(gacha_ver));
     if obj
         .get("gacha_chara_needs")
@@ -497,7 +506,7 @@ mod tests {
             resp["domain_matching"],
             "http://192.168.158.254/310/initiald-matching/"
         );
-        assert_eq!(resp["timerelease_no"], 0);
+        assert_eq!(resp["timerelease_no"], 102);
         assert_eq!(resp["timerelease_avatar_gacha_no"], 102);
         assert_eq!(resp["gacha_chara_needs"], 100);
         assert_eq!(resp["collabo_id"], 12);
@@ -587,7 +596,7 @@ mod tests {
             b"{}",
         )
         .unwrap();
-        assert_eq!(resp["timerelease_no"], 0);
+        assert_eq!(resp["timerelease_no"], 102);
         assert_eq!(resp["timerelease_avatar_gacha_no"], 102);
         assert_eq!(resp["gacha_chara_needs"], 100);
         assert_eq!(resp["collabo_id"], 12);
