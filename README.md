@@ -51,7 +51,7 @@ Minimalist native Rust (`egui`) interface with zero external runtime dependencie
   - Visual **In-Store Cabinet** seat selector (`Off`, `1`, `2`, `3`, `4`) for `店内バトル` (`UDP 32410, 32411, 32420`).
   - Adjustable **Players** (`2P`–`4P`), **Max Ping** tolerance (`200`–`5000 ms`, default `2000 ms`), and one-click **Open Firewall Ports**.
 - **Events (with Live Attract Screen):**
-  - Select any of the **15 Season 5 Collabo events**, **Expansion Modes** (`Kaiji`, `Touhou / Taiken`, `Both`), and **Special Modes** (`Story_02`–`Story_07`), plus toggles for Play Stamp, Battle Gift, Round Event, Time Trial, League Rewards, Sandbox Tickets, Auto-Card, and Timewarp.
+  - Select any of the **15 Season 5 Collabo events** and **Expansion Modes** (`Kaiji`, `Touhou / Taiken`, `Both`), plus toggles for Play Stamp, Battle Gift, Round Event, Time Trial, League Rewards, Sandbox Tickets, Auto-Card, and Timewarp.
   - Displays the official **16:9 Attract Screen & Rewards** extracted from the game's `.pak` right alongside your selection.
 - **Built-In GitHub Self-Update:** One-click **Check Update** / **Update** button in the sidebar that downloads the latest `idacs5-launcher` and `dxgi.dll` directly from GitHub Releases and restarts automatically (Windows & Linux).
 - **Proton / Wine *(Linux builds only)*:**
@@ -64,8 +64,9 @@ Minimalist native Rust (`egui`) interface with zero external runtime dependencie
 
 - **Mid-race anti-tamper fix:** Neutralizes arcade environment checks that degrade steering/grip mid-race.
 - **Fair, locked PC physics (`SteerBrake = 0%`):** Eliminates artificial steering-induced speed loss while keeping Turn Authority and Drift/Corner Grip at 100% — hardcoded with no sliders so multiplayer stays fair.
-- **Unlocked Avatar Shop / Avatar Gacha:** Serves `Boot/getGachaData` with active Standard & Premium Season 5 Avatar Gacha banners (100 verified Season 5 avatar parts) so the Factory Avatar Shop unlocks cleanly.
-- **Embedded Offline & Matchmaking Server:** Unlocks **Theory of the Street (PvE)**, **Time Attack Event**, **Play Stamp**, **Round Event**, **Battle Gift**, **League Rewards**, **persistent local Teams** (`teams.json`), **Online PvP Matchmaking** (`initiald-matching/regist` & `status`), and **UDP Relay / Echo responders** (so NAT check always reports `GOOD`).
+- **Unlocked Avatar Shop / Avatar Gacha:** Serves `Boot/getGachaData` with active **Standard** & **Premium** Season 5 Avatar Gacha banners (100 verified non-dummy Season 5 avatar parts with confirmed `T_AvatarIcon_*` textures) so the Factory Avatar Shop unlocks cleanly without placeholder icons.
+- **Embedded Offline & Matchmaking Server:** Unlocks **Theory of the Street (PvE)**, **License Plate Number Lottery** (`0000`–`9999` -> Full-Tune Ticket Fragments), **Time Attack Event** (full 26-tier point curve + milestone rewards), **Play Stamp** (real cosmetic rewards + Free Play progression), **Round Event** (`vscount` milestone rewards), **Battle Gift** (full `gift_data` drop table), **League Rewards**, **persistent local Teams** (`teams.json`), **Online PvP Matchmaking** (`initiald-matching/regist` & `status`), and **UDP Relay / Echo responders** (so NAT check always reports `GOOD`).
+- **Legacy Collab Stories & Cosmetics on Season 5:** While SEGA removed legacy Season 2/3 `SpecialMode` menus from Season 5's `.pak` (which is why `special_mode_data` is intentionally disabled to prevent null-asset black screens), **all legacy collab cosmetic items** (Tachometers, Auras, Chat Stamps, Keychains, BGMs, Underneons, Avatar Parts, Titles) remain inside Season 5's `.pak` and are awarded through Play Stamp, Battle Gift, Time Trial, and Round Event rewards. Legacy collab stories (`Story_02`–`Story_06`: MF Ghost, Bunta, Touhou, Hatsune Miku DIVA, Hot Version) remain playable inside **Single Story** via `GameProject-WindowsNoEditor_99_P.pak`.
 
 ---
 
@@ -130,6 +131,7 @@ This repository contains **no game files and bundles no third-party binaries**. 
 - **[Initial D Arcade Series Launcher](https://github.com/akitaonrails/rea-teknoparrot-initial-d-series)** (`GPL-3.0`) & **WindowsArcadeLoader (`wal_alls`)** (`GPL-3.0`):
   - Provides ALLS cabinet emulation (keychip, Aime card reader, JVS/I/O board, virtual `E:`/`Y:` drives, RTC sync, and base save server) as well as SDL2 controller/wheel/force-feedback input piping.
   - Downloaded on demand directly from the upstream GitHub Releases page only when the user clicks **Download Runtime**.
+- **[Artemis (`titles/idac`)](https://gitea.tendokyu.moe/Dniel97/artemis)**: Open-source arcade network emulator referenced for Season 2/3 IDAC event reward schemas (`number_lottery_data`, `timetrial_event_data`, `battle_gift_event_master`, `round_event`, `stamp_info`, and `RewardCategoryEnum`).
 - **SDL2** (`zlib License`): Cross-platform gamepad, steering wheel, and force feedback layer used by the runtime.
 - **Proton / GE-Proton / Wine / Gamescope** *(Linux only)*: External compatibility layers auto-detected from the user's system; not bundled.
 - **Rust Dependencies:**
