@@ -69,26 +69,26 @@ Loaded transparently alongside the game with zero modification to original game 
 ## Quick Start
 
 ### Windows
-1. Download `idacs5-pc-v0.3.1-win64.zip` from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases) and extract it.
-2. Copy `dxgi.dll` to:
+1. Download the latest Windows package (`idacs5-pc-*-win64.zip`) from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases) and extract it.
+2. Copy `dxgi.dll` into your game folder at:
    ```text
-   %LOCALAPPDATA%\rea-initiald\wal\run\alls\initial-d-the-arcade-season-5\App\DAC\WindowsNoEditor\GameProject\Binaries\Win64\dxgi.dll
+   App\DAC\WindowsNoEditor\GameProject\Binaries\Win64\dxgi.dll
    ```
-3. *(Optional, restores Kaiji + Touhou/Taiken Expansion Modes)* Run:
-   ```powershell
-   python scripts\build-collab-pak.py
-   ```
-4. Open **`idacs5-launcher.exe`**, adjust your Graphics, Multiplayer/Cabinet, and Events, and click **PLAY NOW**.
+3. *(Optional)* Run `python scripts\build-collab-pak.py` to restore the Kaiji & Touhou/Taiken Expansion Modes, and `python scripts\extract-event-art.py` to extract event attract banners for the launcher.
+4. Open **`idacs5-launcher.exe`**, select your game folder in the **Game** tab, adjust Graphics / Multiplayer / Events, and click **PLAY**.
 
 ### Linux / Steam Deck
-1. Download `idacs5-launcher-linux-x86_64` (and `dxgi.dll` from the release) from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases).
-2. Place `dxgi.dll` in the game's `Binaries/Win64/` folder.
+1. Download `idacs5-launcher-linux-x86_64` and `dxgi.dll` from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases).
+2. Copy `dxgi.dll` into your game folder at:
+   ```text
+   App/DAC/WindowsNoEditor/GameProject/Binaries/Win64/dxgi.dll
+   ```
 3. Make the launcher executable and run it:
    ```bash
    chmod +x idacs5-launcher-linux-x86_64
    ./idacs5-launcher-linux-x86_64
    ```
-4. Open the **Proton / Wine** tab to pick an auto-detected Proton/Wine version (or add a custom path), configure your settings, and click **PLAY NOW**.
+4. Select your game folder in the **Game** tab, choose an auto-detected (or custom) Proton/Wine version in **Proton / Wine**, and click **PLAY**.
 
 ### Playing Multiplayer (Radmin VPN / LAN)
 1. Connect all players to the same **Radmin VPN** room (or local LAN).
