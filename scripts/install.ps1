@@ -47,11 +47,15 @@ if (Test-Path $YamlPath) {
     Write-Host "  Warning: YAML not found at $YamlPath" -ForegroundColor Yellow
 }
 
-Write-Host "[5/5] Building collab restoration pak (GameProject-WindowsNoEditor_99_P.pak)..." -ForegroundColor Cyan
+Write-Host "[5/5] Building collab restoration pak & extracting event art..." -ForegroundColor Cyan
 $PakScript = Join-Path $PSScriptRoot "build-collab-pak.py"
 if (Test-Path $PakScript) {
     python $PakScript
     if ($LASTEXITCODE -ne 0) { Write-Host "  Warning: failed to generate _99_P.pak (close the game if it is running)." -ForegroundColor Yellow }
+}
+$ArtScript = Join-Path $PSScriptRoot "extract-event-art.py"
+if (Test-Path $ArtScript) {
+    python $ArtScript
 }
 
 Write-Host ""

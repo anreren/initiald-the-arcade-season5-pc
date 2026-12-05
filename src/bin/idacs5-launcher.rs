@@ -1,9 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
-use eframe::egui::{self, Color32, Margin, RichText, Rounding, Stroke, Vec2};
+use eframe::egui::{self, Color32, ColorImage, Margin, RichText, Rounding, Stroke, TextureHandle, Vec2};
 
 use dxgi::launcher_cfg::{
     AaMethod, COLLABO_OPTIONS, EXPANSION_OPTIONS, GraphicsConfig, LauncherPaths,
@@ -13,26 +14,32 @@ use dxgi::launcher_cfg::{
 use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
 use dxgi::server_config::{MultiplayerMode, ServerConfig};
 
-// === Touge Dark Carbon Palette ===
-const BG_DARK: Color32 = Color32::from_rgb(13, 16, 23);
-const BG_SIDEBAR: Color32 = Color32::from_rgb(18, 22, 32);
-const BG_CARD: Color32 = Color32::from_rgb(23, 28, 40);
-const BG_CARD_ACTIVE: Color32 = Color32::from_rgb(31, 39, 56);
-const BORDER_SUBTLE: Color32 = Color32::from_rgb(42, 51, 70);
-const ACCENT_RED: Color32 = Color32::from_rgb(239, 68, 68);
-const ACCENT_AMBER: Color32 = Color32::from_rgb(245, 158, 11);
-const ACCENT_CYAN: Color32 = Color32::from_rgb(34, 211, 238);
-const ACCENT_GREEN: Color32 = Color32::from_rgb(34, 197, 94);
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(241, 245, 249);
-const TEXT_MUTED: Color32 = Color32::from_rgb(148, 163, 184);
+// === Minimalist Monochrome Dark + Crimson Accent ===
+const BG_CANVAS: Color32 = Color32::from_rgb(10, 12, 16);
+const BG_NAV: Color32 = Color32::from_rgb(13, 16, 22);
+const BG_SURFACE: Color32 = Color32::from_rgb(17, 20, 28);
+const BG_SURFACE_ACTIVE: Color32 = Color32::from_rgb(24, 29, 41);
+const BORDER_HAIRLINE: Color32 = Color32::from_rgb(32, 38, 52);
+const ACCENT: Color32 = Color32::from_rgb(225, 29, 72);
+const TEXT_HI: Color32 = Color32::from_rgb(244, 246, 250);
+const TEXT_LO: Color32 = Color32::from_rgb(138, 148, 168);
+const OK_GREEN: Color32 = Color32::from_rgb(34, 197, 94);
+const WARN_AMBER: Color32 = Color32::from_rgb(245, 158, 11);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
-    Home,
+    Play,
     Graphics,
     Multiplayer,
     Events,
-    ProtonWine,
+    Proton,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EventPreviewFocus {
+    Collabo,
+    Expansion,
+    Special,
 }
 
 struct IdacLauncherApp {
@@ -43,13 +50,15 @@ struct IdacLauncherApp {
     detected_ip: String,
     runners: Vec<RunnerEntry>,
     custom_runner_input: String,
+    preview_focus: EventPreviewFocus,
+    textures: HashMap<String, Option<TextureHandle>>,
     status_msg: String,
     status_is_err: bool,
 }
 
 impl IdacLauncherApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        apply_touge_theme(&cc.egui_ctx);
+        apply_minimal_theme(&cc.egui_ctx);
 
         let default_gfx = GraphicsConfig::default();
         let initial_paths = LauncherPaths::discover(&default_gfx);
@@ -65,24 +74,17 @@ impl IdacLauncherApp {
         }
 
         Self {
-            tab: Tab::Home,
+            tab: Tab::Play,
             gfx,
             srv,
             paths,
             detected_ip,
             runners,
             custom_runner_input: String::new(),
-            status_msg: "Ready to race.".into(),
+            preview_focus: EventPreviewFocus::Expansion,
+            textures: HashMap::new(),
+            status_msg: String::new(),
             status_is_err: false,
-        }
-    }
-
-    fn refresh_runners(&mut self) {
-        self.runners = detect_runners(&self.gfx.custom_runners);
-        if self.gfx.proton_wine_path.is_empty() {
-            if let Some(first) = self.runners.first() {
-                self.gfx.proton_wine_path = first.path.clone();
-            }
         }
     }
 
@@ -96,11 +98,20 @@ impl IdacLauncherApp {
         self.status_is_err = true;
     }
 
+    fn refresh_runners(&mut self) {
+        self.runners = detect_runners(&self.gfx.custom_runners);
+        if self.gfx.proton_wine_path.is_empty() {
+            if let Some(first) = self.runners.first() {
+                self.gfx.proton_wine_path = first.path.clone();
+            }
+        }
+    }
+
     fn save_all(&mut self) -> bool {
         self.paths = LauncherPaths::discover(&self.gfx);
         match save_all_configs(&self.gfx, &self.srv, &self.paths) {
             Ok(()) => {
-                self.set_ok("All settings saved (Graphics, Multiplayer, and Events).");
+                self.set_ok("Saved");
                 true
             }
             Err(e) => {
@@ -115,67 +126,173 @@ impl IdacLauncherApp {
             return;
         }
         match launch_game(&self.gfx, &self.paths) {
-            Ok(()) => self.set_ok("Initial D THE ARCADE Season 5 launched!"),
+            Ok(()) => self.set_ok("Launched"),
             Err(e) => self.set_err(e),
+        }
+    }
+
+    fn get_art_texture(&mut self, ctx: &egui::Context, filename: &str) -> Option<&TextureHandle> {
+        if !self.textures.contains_key(filename) {
+            let full = self.paths.event_art_dir.join(filename);
+            let loaded = load_png_texture(ctx, filename, &full);
+            self.textures.insert(filename.to_owned(), loaded);
+        }
+        self.textures.get(filename).and_then(|o| o.as_ref())
+    }
+
+    fn current_event_preview(&self) -> (&'static str, String, &'static str, &'static [&'static str]) {
+        match self.preview_focus {
+            EventPreviewFocus::Expansion if self.srv.expansion_content_id > 0 => {
+                match self.srv.expansion_content_id {
+                    3 => (
+                        "expansion_3.png",
+                        "Kaiji Collab".into(),
+                        "Expansion Mode",
+                        &[
+                            "Kaiji Tachometer & Gauges",
+                            "Manga Chat Stamps & Avatars",
+                            "Chinchirorin Bonus Mini-Game",
+                            "Kaiji Kei-Truck Special Rival",
+                        ],
+                    ),
+                    4 => (
+                        "expansion_4.png",
+                        "Touhou Project · Taiken".into(),
+                        "Expansion Mode (6 Maps)",
+                        &[
+                            "Itasha Vinyls & Underneon",
+                            "Touhou Acrylic Stands",
+                            "Collab Eurobeat BGM Tracks",
+                            "6 Story Event Maps",
+                        ],
+                    ),
+                    _ => (
+                        "expansion_99.png",
+                        "Kaiji + Touhou / Taiken".into(),
+                        "All Expansions Active",
+                        &[
+                            "Both Expansion Modes Unlocked",
+                            "Kaiji Meter, Stamps & Mini-Game",
+                            "Touhou Vinyls, Underneon & BGM",
+                            "All 6 Taiken Event Maps",
+                        ],
+                    ),
+                }
+            }
+            EventPreviewFocus::Special if self.srv.special_story_type > 0 => {
+                match self.srv.special_story_type {
+                    2 => (
+                        "special_2.png",
+                        "MF Ghost".into(),
+                        "Special Story",
+                        &["MFG Rivals & Courses", "Keychains & Meters", "MFG BGM & Titles"],
+                    ),
+                    3 => (
+                        "special_3.png",
+                        "Bunta Challenge".into(),
+                        "Special Story",
+                        &["High-Difficulty Bunta Races", "Exclusive Titles & Avatars", "Bonus Cash & EXP"],
+                    ),
+                    4 => (
+                        "special_4.png",
+                        "Touhou Project".into(),
+                        "Special Story",
+                        &["Touhou Stickers & Gauges", "Collab BGM & Avatars", "Exclusive Titles"],
+                    ),
+                    5 => (
+                        "special_5.png",
+                        "Hatsune Miku Project DIVA".into(),
+                        "Special Story",
+                        &["DIVA Gauges & Stickers", "Vocaloid BGM Tracks", "Miku Avatar Items"],
+                    ),
+                    6 => (
+                        "special_6.png",
+                        "Hot Version".into(),
+                        "Special Story",
+                        &["FF / FR / 4WD Class Battles", "Hot Version Titles & Meters", "Bonus Tuning Rewards"],
+                    ),
+                    _ => (
+                        "special_7.png",
+                        "Touhou Project 3".into(),
+                        "Special Story",
+                        &["Gunma / Tochigi / Kanagawa Battles", "Touhou 3 Vinyls & BGM", "Exclusive Stands"],
+                    ),
+                }
+            }
+            _ => {
+                let name = COLLABO_OPTIONS
+                    .iter()
+                    .find(|(id, _)| *id == self.srv.collabo_id)
+                    .map(|(_, s)| *s)
+                    .unwrap_or("Collabo Event");
+                let file = match self.srv.collabo_id {
+                    2 => "collabo_2.png",
+                    4 => "collabo_4.png",
+                    6 => "collabo_6.png",
+                    7 => "collabo_7.png",
+                    8 => "collabo_8.png",
+                    9 => "collabo_9.png",
+                    12 => "collabo_12.png",
+                    13 => "collabo_13.png",
+                    _ => "collabo_default.png",
+                };
+                let rewards: &'static [&'static str] = match self.srv.collabo_id {
+                    4 | 12 => &["MF Ghost Play Stamp Sheet", "Kanata / MFG Keychains & BGM", "Avatar Parts & Titles"],
+                    2 | 6 | 9 => &["Touhou Play Stamp Sheet", "Vinyls, Underneon & Stands", "Eurobeat Remix BGM"],
+                    7 => &["Project DIVA Stamp Sheet", "Miku Gauges & Stickers", "Collab BGM & Avatars"],
+                    8 => &["Hot Version Stamp Sheet", "Class Battle Titles & Gauges", "Dress-Up & Tuning Tokens"],
+                    13 => &["Kaiji Play Stamp Sheet", "Kaiji Meter & Chat Stamps", "Avatar Items & Titles"],
+                    _ => &["Collabo Play Stamp Sheet", "Limited Stickers & Gauges", "Avatar Parts, BGM & Titles"],
+                };
+                (file, name.to_owned(), "Collabo Rally", rewards)
+            }
         }
     }
 }
 
-fn apply_touge_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BG_DARK;
-    visuals.window_fill = BG_CARD;
-    visuals.faint_bg_color = BG_SIDEBAR;
-    visuals.extreme_bg_color = Color32::from_rgb(10, 12, 18);
-    visuals.widgets.noninteractive.bg_fill = BG_CARD;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(30, 36, 52);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(42, 52, 74);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_RED);
-    visuals.widgets.active.bg_fill = ACCENT_RED;
-    visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
-    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(239, 68, 68, 85);
-    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT_RED);
-    ctx.set_visuals(visuals);
+fn load_png_texture(ctx: &egui::Context, name: &str, path: &Path) -> Option<TextureHandle> {
+    let bytes = std::fs::read(path).ok()?;
+    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color_img = ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture(name, color_img, egui::TextureOptions::LINEAR))
+}
+
+fn apply_minimal_theme(ctx: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = BG_CANVAS;
+    v.window_fill = BG_SURFACE;
+    v.faint_bg_color = BG_NAV;
+    v.extreme_bg_color = Color32::from_rgb(8, 10, 14);
+    v.widgets.noninteractive.bg_fill = BG_SURFACE;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_HI);
+    v.widgets.inactive.bg_fill = Color32::from_rgb(22, 26, 36);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_HI);
+    v.widgets.hovered.bg_fill = Color32::from_rgb(30, 36, 50);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(72, 82, 104));
+    v.widgets.active.bg_fill = ACCENT;
+    v.widgets.active.fg_stroke = Stroke::new(1.2_f32, Color32::WHITE);
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(225, 29, 72, 75);
+    v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+    ctx.set_visuals(v);
 
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = Vec2::new(10.0, 8.0);
+    style.spacing.item_spacing = Vec2::new(10.0, 10.0);
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
     ctx.set_style(style);
 }
 
-fn card_frame() -> egui::Frame {
+fn surface() -> egui::Frame {
     egui::Frame::none()
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::same(14.0))
+        .fill(BG_SURFACE)
+        .stroke(Stroke::new(1.0_f32, BORDER_HAIRLINE))
+        .rounding(Rounding::same(10.0))
+        .inner_margin(Margin::same(16.0))
 }
 
-fn section_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).size(16.0).strong().color(TEXT_PRIMARY));
-    if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).size(12.0).color(TEXT_MUTED));
-    }
-    ui.add_space(6.0);
-}
-
-fn status_pill(ui: &mut egui::Ui, label: &str, ok: bool) {
-    let color = if ok { ACCENT_GREEN } else { ACCENT_AMBER };
-    egui::Frame::none()
-        .fill(Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 28))
-        .stroke(Stroke::new(1.0_f32, color))
-        .rounding(Rounding::same(12.0))
-        .inner_margin(Margin::symmetric(10.0, 3.0))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).size(11.5).strong().color(color));
-        });
-}
-
-fn open_in_explorer(path: &Path) {
+fn open_path(path: &Path) {
     #[cfg(windows)]
     let _ = Command::new("explorer").arg(path).spawn();
     #[cfg(not(windows))]
@@ -184,720 +301,489 @@ fn open_in_explorer(path: &Path) {
 
 impl eframe::App for IdacLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // === Left Navigation Sidebar ===
-        egui::SidePanel::left("sidebar")
+        // === Slim Minimalist Sidebar ===
+        egui::SidePanel::left("nav")
             .resizable(false)
-            .exact_width(225.0)
+            .exact_width(176.0)
             .frame(
                 egui::Frame::none()
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .fill(BG_NAV)
+                    .stroke(Stroke::new(1.0_f32, BORDER_HAIRLINE))
                     .inner_margin(Margin::same(16.0)),
             )
             .show(ctx, |ui| {
                 ui.add_space(4.0);
-                ui.label(RichText::new("IDACS5 PC").size(24.0).strong().color(ACCENT_RED));
-                ui.label(
-                    RichText::new("INITIAL D THE ARCADE · S5")
-                        .size(10.5)
-                        .strong()
-                        .color(TEXT_MUTED),
-                );
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(10.0);
+                ui.label(RichText::new("IDACS5").size(22.0).strong().color(TEXT_HI));
+                ui.label(RichText::new("SEASON 5 PC").size(10.0).strong().color(ACCENT));
+                ui.add_space(22.0);
 
-                for (tab, label, sub) in [
-                    (Tab::Home, "Home", "Overview & Status"),
-                    (Tab::Graphics, "Graphics", "Display, UE4 & Sharpness"),
-                    (Tab::Multiplayer, "Multiplayer & Cabinet", "In-Store PvP & Radmin"),
-                    (Tab::Events, "Events & Collabs", "Stamp, Kaiji, Touhou"),
-                    (Tab::ProtonWine, "Proton / Wine", "Linux Auto-Detect & Custom"),
+                for (tab, label) in [
+                    (Tab::Play, "Play"),
+                    (Tab::Graphics, "Graphics"),
+                    (Tab::Multiplayer, "Multiplayer"),
+                    (Tab::Events, "Events"),
+                    (Tab::Proton, "Proton / Wine"),
                 ] {
                     let active = self.tab == tab;
-                    let fill = if active { BG_CARD_ACTIVE } else { Color32::TRANSPARENT };
-                    let stroke = if active {
-                        Stroke::new(1.2_f32, ACCENT_RED)
-                    } else {
-                        Stroke::NONE
-                    };
                     let resp = egui::Frame::none()
-                        .fill(fill)
-                        .stroke(stroke)
-                        .rounding(Rounding::same(8.0))
+                        .fill(if active { BG_SURFACE_ACTIVE } else { Color32::TRANSPARENT })
+                        .stroke(if active {
+                            Stroke::new(1.0_f32, ACCENT)
+                        } else {
+                            Stroke::NONE
+                        })
+                        .rounding(Rounding::same(7.0))
                         .inner_margin(Margin::symmetric(12.0, 9.0))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(
                                 RichText::new(label)
-                                    .size(14.0)
+                                    .size(13.5)
                                     .strong()
-                                    .color(if active { Color32::WHITE } else { TEXT_PRIMARY }),
+                                    .color(if active { Color32::WHITE } else { TEXT_LO }),
                             );
-                            ui.label(RichText::new(sub).size(11.0).color(TEXT_MUTED));
                         })
                         .response
                         .interact(egui::Sense::click());
                     if resp.clicked() {
                         self.tab = tab;
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(2.0);
                 }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(4.0);
+                    if !self.detected_ip.is_empty() {
+                        ui.label(RichText::new(&self.detected_ip).size(11.0).color(TEXT_LO));
+                    }
+                    let ready = self.paths.dxgi_dll.exists();
                     ui.label(
-                        RichText::new("Locked Physics (SteerBrake 0%)\nFair for Multiplayer")
-                            .size(10.5)
-                            .color(TEXT_MUTED),
+                        RichText::new(if ready { "● Ready" } else { "● dxgi.dll missing" })
+                            .size(11.5)
+                            .color(if ready { OK_GREEN } else { WARN_AMBER }),
                     );
-                    ui.add_space(8.0);
-                    let ip_display = if self.detected_ip.is_empty() {
-                        "No Radmin/LAN IP".to_owned()
-                    } else {
-                        format!("IP: {}", self.detected_ip)
-                    };
-                    egui::Frame::none()
-                        .fill(BG_CARD)
-                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                        .rounding(Rounding::same(6.0))
-                        .inner_margin(Margin::same(8.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(
-                                RichText::new("DETECTED NETWORK")
-                                    .size(9.5)
-                                    .strong()
-                                    .color(ACCENT_CYAN),
-                            );
-                            ui.label(RichText::new(ip_display).size(12.5).strong().color(TEXT_PRIMARY));
-                        });
                 });
             });
 
-        // === Bottom Action Bar ===
-        egui::TopBottomPanel::bottom("action_bar")
-            .exact_height(66.0)
+        // === Slim Bottom Bar ===
+        egui::TopBottomPanel::bottom("footer")
+            .exact_height(60.0)
             .frame(
                 egui::Frame::none()
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                    .inner_margin(Margin::symmetric(20.0, 12.0)),
+                    .fill(BG_NAV)
+                    .stroke(Stroke::new(1.0_f32, BORDER_HAIRLINE))
+                    .inner_margin(Margin::symmetric(20.0, 10.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let msg_color = if self.status_is_err {
-                        ACCENT_RED
-                    } else {
-                        ACCENT_GREEN
-                    };
-                    ui.label(RichText::new(&self.status_msg).size(12.5).color(msg_color));
+                    if !self.status_msg.is_empty() {
+                        let col = if self.status_is_err { ACCENT } else { OK_GREEN };
+                        ui.label(RichText::new(&self.status_msg).size(12.0).color(col));
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let play_btn = egui::Button::new(
-                            RichText::new("  ▶  PLAY NOW  ")
-                                .size(15.0)
-                                .strong()
-                                .color(Color32::WHITE),
+                        let play = egui::Button::new(
+                            RichText::new("  ▶  PLAY  ").size(14.0).strong().color(Color32::WHITE),
                         )
-                        .fill(ACCENT_RED)
-                        .rounding(Rounding::same(8.0))
-                        .min_size(Vec2::new(170.0, 40.0));
-                        if ui.add(play_btn).clicked() {
+                        .fill(ACCENT)
+                        .rounding(Rounding::same(7.0))
+                        .min_size(Vec2::new(132.0, 36.0));
+                        if ui.add(play).clicked() {
                             self.save_and_launch();
                         }
 
-                        ui.add_space(8.0);
-                        let save_btn = egui::Button::new(
-                            RichText::new("Save Settings").size(13.5).strong(),
-                        )
-                        .rounding(Rounding::same(8.0))
-                        .min_size(Vec2::new(145.0, 40.0));
-                        if ui.add(save_btn).clicked() {
+                        ui.add_space(6.0);
+                        let save = egui::Button::new(RichText::new("Save").size(13.0))
+                            .rounding(Rounding::same(7.0))
+                            .min_size(Vec2::new(82.0, 36.0));
+                        if ui.add(save).clicked() {
                             self.save_all();
                         }
                     });
                 });
             });
 
-        // === Main Content Area ===
+        // === Main Content ===
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG_DARK).inner_margin(Margin::same(22.0)))
+            .frame(egui::Frame::none().fill(BG_CANVAS).inner_margin(Margin::same(24.0)))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
-                    Tab::Home => self.ui_home(ui),
+                    Tab::Play => self.ui_play(ui, ctx),
                     Tab::Graphics => self.ui_graphics(ui),
                     Tab::Multiplayer => self.ui_multiplayer(ui, ctx),
-                    Tab::Events => self.ui_events(ui),
-                    Tab::ProtonWine => self.ui_proton_wine(ui),
+                    Tab::Events => self.ui_events(ui, ctx),
+                    Tab::Proton => self.ui_proton(ui),
                 });
             });
     }
 }
 
 impl IdacLauncherApp {
-    fn ui_home(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            RichText::new("Initial D THE ARCADE — Season 5 PC")
-                .size(22.0)
-                .strong()
-                .color(TEXT_PRIMARY),
-        );
-        ui.label(
-            RichText::new("Unified native PC launcher: UE4 Graphics, In-Store PvP (same cabinet), Radmin VPN Matchmaking, and Offline Events.")
-                .size(13.0)
-                .color(TEXT_MUTED),
-        );
+    fn ui_play(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.label(RichText::new("Initial D THE ARCADE").size(24.0).strong().color(TEXT_HI));
+        ui.add_space(12.0);
+
+        // Minimal Hero Attract Banner
+        let (art_file, title, tag, _) = self.current_event_preview();
+        surface().show(ui, |ui| {
+            let avail_w = ui.available_width();
+            let banner_h = (avail_w * 0.40).clamp(180.0, 270.0);
+            if let Some(tex) = self.get_art_texture(ctx, art_file) {
+                ui.add(
+                    egui::Image::new(tex)
+                        .fit_to_exact_size(Vec2::new(avail_w, banner_h))
+                        .rounding(Rounding::same(6.0)),
+                );
+            } else {
+                egui::Frame::none()
+                    .fill(BG_CANVAS)
+                    .rounding(Rounding::same(6.0))
+                    .show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(avail_w, 130.0));
+                        ui.centered_and_justified(|ui| {
+                            ui.label(RichText::new("INITIAL D · SEASON 5").size(18.0).strong().color(TEXT_LO));
+                        });
+                    });
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tag).size(11.0).strong().color(ACCENT));
+                ui.label(RichText::new("·").color(TEXT_LO));
+                ui.label(RichText::new(title).size(13.0).strong().color(TEXT_HI));
+            });
+        });
+
         ui.add_space(14.0);
 
-        // Status cards row
+        // 3 Minimal Summary Pills
         ui.columns(3, |cols| {
-            card_frame().show(&mut cols[0], |ui| {
-                ui.label(RichText::new("GRAPHICS").size(11.0).strong().color(ACCENT_AMBER));
-                ui.add_space(4.0);
+            surface().show(&mut cols[0], |ui| {
+                ui.label(RichText::new("DISPLAY").size(10.0).strong().color(TEXT_LO));
                 ui.label(
-                    RichText::new(format!("{} x {}", self.gfx.width, self.gfx.height))
-                        .size(18.0)
+                    RichText::new(format!("{}×{}", self.gfx.width, self.gfx.height))
+                        .size(16.0)
                         .strong(),
                 );
-                let fps_txt = if self.gfx.fps_limit == 0 {
-                    "Unlimited FPS".into()
+                let fps = if self.gfx.fps_limit == 0 {
+                    "Uncapped".into()
                 } else {
                     format!("{} FPS", self.gfx.fps_limit)
                 };
-                ui.label(
-                    RichText::new(format!(
-                        "{} · Scale {}% · {}",
-                        self.gfx.window_mode.as_str(),
-                        self.gfx.resolution_scale,
-                        fps_txt
-                    ))
-                    .size(12.0)
-                    .color(TEXT_MUTED),
-                );
-                ui.add_space(8.0);
-                if ui.button("Graphics Settings →").clicked() {
-                    self.tab = Tab::Graphics;
-                }
+                ui.label(RichText::new(format!("{} · {fps}", self.gfx.window_mode.as_str())).size(11.5).color(TEXT_LO));
             });
 
-            card_frame().show(&mut cols[1], |ui| {
-                ui.label(RichText::new("MULTIPLAYER & CABINET").size(11.0).strong().color(ACCENT_CYAN));
-                ui.add_space(4.0);
-                let mode_label = match self.srv.multiplayer_mode {
-                    MultiplayerMode::Offline => "Solo (Offline)",
-                    MultiplayerMode::Host => "Host (Server)",
-                    MultiplayerMode::Client => "Client (Join)",
+            surface().show(&mut cols[1], |ui| {
+                ui.label(RichText::new("NETWORK").size(10.0).strong().color(TEXT_LO));
+                let m = match self.srv.multiplayer_mode {
+                    MultiplayerMode::Offline => "Solo",
+                    MultiplayerMode::Host => "Host",
+                    MultiplayerMode::Client => "Client",
                 };
-                ui.label(RichText::new(mode_label).size(18.0).strong());
-                let seat_txt = if self.srv.cabinet_seat == 0 {
-                    "In-Store PvP: Disabled".to_owned()
+                ui.label(RichText::new(m).size(16.0).strong());
+                let seat = if self.srv.cabinet_seat == 0 {
+                    "Single Seat".to_owned()
                 } else {
-                    format!("Cabinet {} · Max Ping {}ms", self.srv.cabinet_seat, self.srv.max_ping_ms)
+                    format!("Cabinet {}", self.srv.cabinet_seat)
                 };
-                ui.label(RichText::new(seat_txt).size(12.0).color(TEXT_MUTED));
-                ui.add_space(8.0);
-                if ui.button("Network Setup →").clicked() {
-                    self.tab = Tab::Multiplayer;
-                }
+                ui.label(RichText::new(seat).size(11.5).color(TEXT_LO));
             });
 
-            card_frame().show(&mut cols[2], |ui| {
-                ui.label(RichText::new("EVENTS & COLLABS").size(11.0).strong().color(ACCENT_RED));
+            surface().show(&mut cols[2], |ui| {
+                ui.label(RichText::new("TOOLS").size(10.0).strong().color(TEXT_LO));
                 ui.add_space(4.0);
-                let collabo_name = COLLABO_OPTIONS
-                    .iter()
-                    .find(|(id, _)| *id == self.srv.collabo_id)
-                    .map(|(_, n)| *n)
-                    .unwrap_or("Custom");
-                ui.label(RichText::new(collabo_name).size(14.5).strong());
-                let exp_txt = match self.srv.expansion_content_id {
-                    99 => "Expansion: Kaiji + Touhou/Taiken",
-                    3 => "Expansion: Kaiji",
-                    4 => "Expansion: Touhou/Taiken",
-                    _ => "Expansion: Off",
-                };
-                ui.label(RichText::new(exp_txt).size(12.0).color(TEXT_MUTED));
-                ui.add_space(8.0);
-                if ui.button("Configure Events →").clicked() {
-                    self.tab = Tab::Events;
-                }
-            });
-        });
-
-        ui.add_space(14.0);
-
-        // Installation Health Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "Installation Status",
-                "Automatic verification of native IDACS5 PC components.",
-            );
-            ui.horizontal_wrapped(|ui| {
-                let has_dxgi = self.paths.dxgi_dll.exists();
-                let has_pak = self.paths.collab_pak.exists();
-                let has_launcher = self.paths.initiald_launcher_exe.exists()
-                    || self.paths.arcade_launcher_exe.exists();
-                status_pill(
-                    ui,
-                    if has_dxgi { "dxgi.dll: OK" } else { "dxgi.dll: Missing" },
-                    has_dxgi,
-                );
-                status_pill(
-                    ui,
-                    if has_pak { "Collabs _99_P.pak: OK" } else { "_99_P.pak: Missing" },
-                    has_pak,
-                );
-                status_pill(
-                    ui,
-                    if has_launcher { "Runtime Launcher: OK" } else { "Runtime Launcher: Missing" },
-                    has_launcher,
-                );
-            });
-            ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Open Saves Folder").clicked() {
-                    open_in_explorer(&self.paths.saves_dir);
-                }
-                if ui.button("Open IDACS5 PC Log").clicked() {
-                    open_in_explorer(&self.paths.idacs5_log);
-                }
-                if ui.button("Open UE4 Log (GameProject.log)").clicked() {
-                    open_in_explorer(&self.paths.game_log);
-                }
-            });
-        });
-
-        ui.add_space(14.0);
-
-        // Paths Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "Game Directories",
-                "Only change these if your game dump or InitialDLauncher is installed on a different drive.",
-            );
-            egui::Grid::new("paths_grid")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("Game Directory (IDACS5):");
-                    ui.add(egui::TextEdit::singleline(&mut self.gfx.game_root).desired_width(420.0));
-                    ui.end_row();
-                    ui.label("InitialDLauncher Directory:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gfx.launcher_root).desired_width(420.0));
-                    ui.end_row();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Saves").clicked() {
+                        open_path(&self.paths.saves_dir);
+                    }
+                    if ui.small_button("Log").clicked() {
+                        open_path(&self.paths.idacs5_log);
+                    }
+                    if ui.small_button("UE4 Log").clicked() {
+                        open_path(&self.paths.game_log);
+                    }
                 });
+            });
+        });
+
+        ui.add_space(12.0);
+        egui::CollapsingHeader::new(RichText::new("Paths").size(12.5).color(TEXT_LO)).show(ui, |ui| {
+            egui::Grid::new("paths_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                ui.label("Game");
+                ui.add(egui::TextEdit::singleline(&mut self.gfx.game_root).desired_width(420.0));
+                ui.end_row();
+                ui.label("Launcher");
+                ui.add(egui::TextEdit::singleline(&mut self.gfx.launcher_root).desired_width(420.0));
+                ui.end_row();
+            });
         });
     }
 
     fn ui_graphics(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Graphics Settings (Unreal Engine 4)").size(20.0).strong());
+            ui.label(RichText::new("Graphics").size(20.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Reset to Defaults").clicked() {
-                    let game_root = self.gfx.game_root.clone();
-                    let launcher_root = self.gfx.launcher_root.clone();
+                if ui.small_button("Reset").clicked() {
+                    let (g, l, p, c, w) = (
+                        self.gfx.game_root.clone(),
+                        self.gfx.launcher_root.clone(),
+                        self.gfx.proton_wine_path.clone(),
+                        self.gfx.custom_runners.clone(),
+                        self.gfx.wine_prefix.clone(),
+                    );
                     self.gfx = GraphicsConfig::default();
-                    self.gfx.game_root = game_root;
-                    self.gfx.launcher_root = launcher_root;
-                    self.set_ok("Graphics settings reset to defaults.");
+                    self.gfx.game_root = g;
+                    self.gfx.launcher_root = l;
+                    self.gfx.proton_wine_path = p;
+                    self.gfx.custom_runners = c;
+                    self.gfx.wine_prefix = w;
+                    self.set_ok("Reset to defaults");
                 }
             });
         });
-        ui.label(
-            RichText::new("Automatically writes GameUserSettings.ini, Engine.ini, and launch arguments.")
-                .size(12.5)
-                .color(TEXT_MUTED),
-        );
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
-        // Display & Window Card
-        card_frame().show(ui, |ui| {
-            section_title(ui, "Display, Resolution & Performance", "");
-
+        surface().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Resolution Presets:");
                 for (w, h, lbl) in [
                     (1280, 720, "720p"),
                     (1600, 900, "900p"),
                     (1920, 1080, "1080p"),
-                    (2560, 1440, "1440p (2K)"),
-                    (3840, 2160, "2160p (4K)"),
+                    (2560, 1440, "1440p"),
+                    (3840, 2160, "4K"),
                 ] {
-                    let sel = self.gfx.width == w && self.gfx.height == h;
-                    if ui.selectable_label(sel, lbl).clicked() {
+                    if ui.selectable_label(self.gfx.width == w && self.gfx.height == h, lbl).clicked() {
                         self.gfx.width = w;
                         self.gfx.height = h;
                     }
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
 
-            egui::Grid::new("display_grid")
-                .num_columns(4)
-                .spacing([16.0, 10.0])
-                .show(ui, |ui| {
-                    ui.label("Custom Resolution:");
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut self.gfx.width).range(640..=7680).speed(10));
-                        ui.label("x");
-                        ui.add(egui::DragValue::new(&mut self.gfx.height).range(480..=4320).speed(10));
-                    });
-
-                    ui.label("Window Mode:");
-                    egui::ComboBox::from_id_salt("window_mode_cb")
-                        .selected_text(match self.gfx.window_mode {
-                            WindowMode::Borderless => "Borderless Fullscreen",
-                            WindowMode::Fullscreen => "Exclusive Fullscreen",
-                            WindowMode::Windowed => "Windowed",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.gfx.window_mode, WindowMode::Borderless, "Borderless Fullscreen");
-                            ui.selectable_value(&mut self.gfx.window_mode, WindowMode::Fullscreen, "Exclusive Fullscreen");
-                            ui.selectable_value(&mut self.gfx.window_mode, WindowMode::Windowed, "Windowed");
-                        });
-                    ui.end_row();
-
-                    ui.label("Resolution Scale:");
-                    ui.add(egui::Slider::new(&mut self.gfx.resolution_scale, 50..=200).suffix("%"));
-
-                    ui.label("FPS Limit:");
-                    egui::ComboBox::from_id_salt("fps_limit_cb")
-                        .selected_text(if self.gfx.fps_limit == 0 {
-                            "Unlimited".to_owned()
-                        } else {
-                            format!("{} FPS", self.gfx.fps_limit)
-                        })
-                        .show_ui(ui, |ui| {
-                            for (v, lbl) in [
-                                (60, "60 FPS (Arcade Standard)"),
-                                (90, "90 FPS"),
-                                (120, "120 FPS"),
-                                (144, "144 FPS"),
-                                (240, "240 FPS"),
-                                (0, "Unlimited (0)"),
-                            ] {
-                                ui.selectable_value(&mut self.gfx.fps_limit, v, lbl);
-                            }
-                        });
-                    ui.end_row();
-
-                    ui.label("Game Language:");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.gfx.culture, "en".to_owned(), "English (en)");
-                        ui.selectable_value(&mut self.gfx.culture, "ja".to_owned(), "Japanese (ja)");
-                    });
-
-                    ui.label("Sync & Aspect:");
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.gfx.vsync, "VSync");
-                        ui.checkbox(&mut self.gfx.keep_aspect_ratio, "Keep 16:9 Aspect");
-                    });
-                    ui.end_row();
+            egui::Grid::new("gfx_basic").num_columns(4).spacing([18.0, 10.0]).show(ui, |ui| {
+                ui.label("Resolution");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.gfx.width).range(640..=7680).speed(10));
+                    ui.label("×");
+                    ui.add(egui::DragValue::new(&mut self.gfx.height).range(480..=4320).speed(10));
                 });
+
+                ui.label("Window");
+                egui::ComboBox::from_id_salt("wm_cb")
+                    .selected_text(match self.gfx.window_mode {
+                        WindowMode::Borderless => "Borderless",
+                        WindowMode::Fullscreen => "Fullscreen",
+                        WindowMode::Windowed => "Windowed",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.gfx.window_mode, WindowMode::Borderless, "Borderless");
+                        ui.selectable_value(&mut self.gfx.window_mode, WindowMode::Fullscreen, "Fullscreen");
+                        ui.selectable_value(&mut self.gfx.window_mode, WindowMode::Windowed, "Windowed");
+                    });
+                ui.end_row();
+
+                ui.label("Render Scale");
+                ui.add(egui::Slider::new(&mut self.gfx.resolution_scale, 50..=200).suffix("%"));
+
+                ui.label("FPS Limit");
+                egui::ComboBox::from_id_salt("fps_cb")
+                    .selected_text(if self.gfx.fps_limit == 0 {
+                        "Unlimited".into()
+                    } else {
+                        format!("{} FPS", self.gfx.fps_limit)
+                    })
+                    .show_ui(ui, |ui| {
+                        for (v, lbl) in [(60, "60"), (90, "90"), (120, "120"), (144, "144"), (240, "240"), (0, "Unlimited")] {
+                            ui.selectable_value(&mut self.gfx.fps_limit, v, lbl);
+                        }
+                    });
+                ui.end_row();
+
+                ui.label("Language");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.gfx.culture, "en".into(), "EN");
+                    ui.selectable_value(&mut self.gfx.culture, "ja".into(), "JA");
+                });
+
+                ui.label("Sync");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.gfx.vsync, "VSync");
+                    ui.checkbox(&mut self.gfx.keep_aspect_ratio, "16:9");
+                });
+                ui.end_row();
+            });
         });
 
         ui.add_space(12.0);
 
-        // UE4 Quality Presets + Scalability Card
-        card_frame().show(ui, |ui| {
-            section_title(ui, "UE4 Graphics Quality (Scalability)", "");
+        surface().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Quick Preset:");
-                for (lvl, name) in [
-                    (0, "Low"),
-                    (1, "Medium"),
-                    (2, "High"),
-                    (3, "Epic (Arcade+)"),
-                    (4, "Ultra PC (150% SS)"),
-                ] {
+                ui.label(RichText::new("Quality").strong());
+                for (lvl, name) in [(0, "Low"), (1, "Medium"), (2, "High"), (3, "Epic"), (4, "Ultra")] {
                     if ui.button(name).clicked() {
                         self.gfx.apply_preset(lvl);
-                        self.set_ok(format!("Applied '{name}' graphics preset."));
+                        self.set_ok(format!("Preset: {name}"));
                     }
                 }
             });
+
             ui.add_space(8.0);
-
-            egui::Grid::new("scalability_grid")
-                .num_columns(4)
-                .spacing([16.0, 10.0])
+            egui::CollapsingHeader::new(RichText::new("Advanced UE4 Settings").size(12.5).color(TEXT_LO))
+                .default_open(false)
                 .show(ui, |ui| {
-                    quality_combo(ui, "View Distance:", "sg_vd", &mut self.gfx.view_distance);
-                    quality_combo(ui, "Anti-Aliasing:", "sg_aa", &mut self.gfx.anti_aliasing);
-                    ui.end_row();
+                    egui::Grid::new("gfx_adv").num_columns(4).spacing([16.0, 8.0]).show(ui, |ui| {
+                        quality_combo(ui, "View Distance", "vd", &mut self.gfx.view_distance);
+                        quality_combo(ui, "Anti-Aliasing", "aa", &mut self.gfx.anti_aliasing);
+                        ui.end_row();
 
-                    quality_combo(ui, "Shadows:", "sg_sh", &mut self.gfx.shadows);
-                    quality_combo(ui, "Post-Processing:", "sg_pp", &mut self.gfx.post_process);
-                    ui.end_row();
+                        quality_combo(ui, "Shadows", "sh", &mut self.gfx.shadows);
+                        quality_combo(ui, "Post-Process", "pp", &mut self.gfx.post_process);
+                        ui.end_row();
 
-                    quality_combo(ui, "Textures:", "sg_tx", &mut self.gfx.textures);
-                    quality_combo(ui, "Effects (Smoke/Sparks):", "sg_fx", &mut self.gfx.effects);
-                    ui.end_row();
+                        quality_combo(ui, "Textures", "tx", &mut self.gfx.textures);
+                        quality_combo(ui, "Effects", "fx", &mut self.gfx.effects);
+                        ui.end_row();
 
-                    quality_combo(ui, "Foliage:", "sg_fl", &mut self.gfx.foliage);
-                    quality_combo(ui, "Shading / Lighting:", "sg_sd", &mut self.gfx.shading);
-                    ui.end_row();
-                });
-        });
+                        quality_combo(ui, "Foliage", "fl", &mut self.gfx.foliage);
+                        quality_combo(ui, "Shading", "sd", &mut self.gfx.shading);
+                        ui.end_row();
 
-        ui.add_space(12.0);
+                        ui.label("AA Method");
+                        egui::ComboBox::from_id_salt("aam")
+                            .selected_text(self.gfx.aa_method.label())
+                            .show_ui(ui, |ui| {
+                                for m in [AaMethod::Off, AaMethod::Fxaa, AaMethod::Taa, AaMethod::Msaa] {
+                                    ui.selectable_value(&mut self.gfx.aa_method, m, m.label());
+                                }
+                            });
 
-        // Advanced Engine.ini Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "Advanced Post-Processing & Sharpness (Engine.ini)",
-                "Fine-grained image settings written to [SystemSettings].",
-            );
-            egui::Grid::new("advanced_gfx_grid")
-                .num_columns(4)
-                .spacing([16.0, 10.0])
-                .show(ui, |ui| {
-                    ui.label("Anti-Aliasing Method:");
-                    egui::ComboBox::from_id_salt("aa_method_cb")
-                        .selected_text(self.gfx.aa_method.label())
-                        .show_ui(ui, |ui| {
-                            for m in [AaMethod::Off, AaMethod::Fxaa, AaMethod::Taa, AaMethod::Msaa] {
-                                ui.selectable_value(&mut self.gfx.aa_method, m, m.label());
-                            }
-                        });
+                        ui.label("Anisotropy");
+                        egui::ComboBox::from_id_salt("af")
+                            .selected_text(format!("{}x", self.gfx.anisotropy))
+                            .show_ui(ui, |ui| {
+                                for v in [1u8, 2, 4, 8, 16] {
+                                    ui.selectable_value(&mut self.gfx.anisotropy, v, format!("{v}x"));
+                                }
+                            });
+                        ui.end_row();
 
-                    ui.label("Anisotropic Filtering:");
-                    egui::ComboBox::from_id_salt("af_cb")
-                        .selected_text(format!("{}x", self.gfx.anisotropy))
-                        .show_ui(ui, |ui| {
-                            for v in [1u8, 2, 4, 8, 16] {
-                                ui.selectable_value(&mut self.gfx.anisotropy, v, format!("{v}x"));
-                            }
-                        });
-                    ui.end_row();
+                        ui.label("Sharpen");
+                        ui.add(egui::Slider::new(&mut self.gfx.sharpen, 0.0..=2.0).fixed_decimals(2));
 
-                    ui.label("Sharpen:");
-                    ui.add(egui::Slider::new(&mut self.gfx.sharpen, 0.0..=2.0).fixed_decimals(2));
+                        ui.label("Motion Blur");
+                        level_combo(ui, "mb", &mut self.gfx.motion_blur, &["Off", "Low", "Med", "High", "Max"]);
+                        ui.end_row();
 
-                    ui.label("Motion Blur:");
-                    level_combo(ui, "mb_cb", &mut self.gfx.motion_blur, &["Off", "Low", "Medium", "High", "Max"]);
-                    ui.end_row();
+                        ui.label("Bloom");
+                        level_combo(ui, "bl", &mut self.gfx.bloom, &["Off", "Low", "Med", "High", "Epic", "Ultra"]);
 
-                    ui.label("Bloom (Headlights/Neon):");
-                    level_combo(ui, "bl_cb", &mut self.gfx.bloom, &["Off", "Low", "Medium", "High", "Epic", "Ultra"]);
+                        ui.label("AO");
+                        level_combo(ui, "ao", &mut self.gfx.ambient_occlusion, &["Off", "Low", "Med", "High"]);
+                        ui.end_row();
 
-                    ui.label("Ambient Occlusion:");
-                    level_combo(ui, "ao_cb", &mut self.gfx.ambient_occlusion, &["Off", "Low", "Medium", "High"]);
-                    ui.end_row();
+                        ui.label("Depth of Field");
+                        level_combo(ui, "dof", &mut self.gfx.depth_of_field, &["Off", "Low", "Med", "High", "Max"]);
 
-                    ui.label("Depth of Field (DoF):");
-                    level_combo(ui, "dof_cb", &mut self.gfx.depth_of_field, &["Off", "Low", "Medium", "High", "Max"]);
-
-                    ui.label("Lens Flare:");
-                    level_combo(ui, "lf_cb", &mut self.gfx.lens_flare, &["Off", "Low", "Medium", "High"]);
-                    ui.end_row();
+                        ui.label("Lens Flare");
+                        level_combo(ui, "lf", &mut self.gfx.lens_flare, &["Off", "Low", "Med", "High"]);
+                        ui.end_row();
+                    });
                 });
         });
     }
 
     fn ui_multiplayer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label(RichText::new("Multiplayer — In-Store PvP & Matchmaking (Radmin VPN / LAN)").size(20.0).strong());
-        ui.label(
-            RichText::new("One-click setup for Same-Cabinet In-Store PvP or Online PvP Matchmaking without requiring 0ms ping.")
-                .size(12.5)
-                .color(TEXT_MUTED),
-        );
-        ui.add_space(12.0);
+        ui.label(RichText::new("Multiplayer").size(20.0).strong());
+        ui.add_space(10.0);
 
-        // 3 Big Mode Cards
+        // 3 Clean Mode Cards
         ui.columns(3, |cols| {
-            let modes = [
-                (
-                    MultiplayerMode::Offline,
-                    "Solo (Offline)",
-                    "Single Seat · No networking\nBest for solo play",
-                ),
-                (
-                    MultiplayerMode::Host,
-                    "Host (Cabinet 1 + Server)",
-                    "Hosts In-Store PvP (Seat 1)\n+ Matchmaking & UDP Relay",
-                ),
-                (
-                    MultiplayerMode::Client,
-                    "Client (Cabinet 2 / 3 / 4)",
-                    "Connects to Host IP\nSaves & cars stay 100% local",
-                ),
-            ];
-            for (idx, (mode, title, desc)) in modes.into_iter().enumerate() {
+            for (idx, (mode, title, sub)) in [
+                (MultiplayerMode::Offline, "Solo", "Offline"),
+                (MultiplayerMode::Host, "Host", "Cabinet 1 + Matchmaking"),
+                (MultiplayerMode::Client, "Client", "Join via Host IP"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let active = self.srv.multiplayer_mode == mode;
-                let frame = egui::Frame::none()
-                    .fill(if active { BG_CARD_ACTIVE } else { BG_CARD })
+                let resp = egui::Frame::none()
+                    .fill(if active { BG_SURFACE_ACTIVE } else { BG_SURFACE })
                     .stroke(Stroke::new(
-                        if active { 2.0_f32 } else { 1.0_f32 },
-                        if active { ACCENT_CYAN } else { BORDER_SUBTLE },
+                        if active { 1.5_f32 } else { 1.0_f32 },
+                        if active { ACCENT } else { BORDER_HAIRLINE },
                     ))
                     .rounding(Rounding::same(10.0))
-                    .inner_margin(Margin::same(14.0));
-                let resp = frame
+                    .inner_margin(Margin::same(14.0))
                     .show(&mut cols[idx], |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(
-                            RichText::new(title)
-                                .size(14.5)
-                                .strong()
-                                .color(if active { ACCENT_CYAN } else { TEXT_PRIMARY }),
-                        );
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(desc).size(11.5).color(TEXT_MUTED));
+                        ui.label(RichText::new(title).size(15.0).strong().color(TEXT_HI));
+                        ui.label(RichText::new(sub).size(11.5).color(TEXT_LO));
                     })
                     .response
                     .interact(egui::Sense::click());
                 if resp.clicked() {
                     let det = self.detected_ip.clone();
                     set_multiplayer_preset(&mut self.srv, mode, &det);
-                    self.set_ok(format!("Switched mode to: {title}. Click Save Settings or Play Now."));
                 }
             }
         });
 
-        ui.add_space(14.0);
-
-        // Radmin / Host IP Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "Radmin VPN / LAN Connection",
-                "All players must be connected to the same Radmin VPN room or local network.",
-            );
-
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Your detected IP:");
-                let ip_show = if self.detected_ip.is_empty() {
-                    "(none)".to_owned()
-                } else {
-                    self.detected_ip.clone()
-                };
-                ui.label(RichText::new(&ip_show).size(14.0).strong().color(ACCENT_CYAN));
-                if !self.detected_ip.is_empty() && ui.button("Copy My IP").clicked() {
-                    ctx.copy_text(self.detected_ip.clone());
-                    self.set_ok(format!("Copied IP {} to clipboard!", self.detected_ip));
-                }
-                if ui.button("Refresh IP").clicked() {
-                    self.detected_ip = detect_radmin_or_lan_ip();
-                    if self.srv.multiplayer_mode == MultiplayerMode::Host && !self.detected_ip.is_empty() {
-                        self.srv.host_ip = self.detected_ip.clone();
-                    }
-                    self.set_ok("Network IP refreshed.");
-                }
-            });
-
-            ui.add_space(8.0);
-            egui::Grid::new("mp_ip_grid")
-                .num_columns(2)
-                .spacing([14.0, 10.0])
-                .show(ui, |ui| {
-                    let ip_lbl = if self.srv.multiplayer_mode == MultiplayerMode::Client {
-                        "Host IP (friend's Radmin IP):"
-                    } else {
-                        "Host IP (your Radmin IP):"
-                    };
-                    ui.label(ip_lbl);
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.srv.host_ip)
-                                .hint_text("e.g. 26.15.92.155")
-                                .desired_width(220.0),
-                        );
-                        if self.srv.multiplayer_mode == MultiplayerMode::Host
-                            && !self.detected_ip.is_empty()
-                            && ui.button("Use My IP").clicked()
-                        {
-                            self.srv.host_ip = self.detected_ip.clone();
-                        }
-                    });
-                    ui.end_row();
-                });
-        });
-
         ui.add_space(12.0);
 
-        // In-Store PvP ("Same Cabinet" VS) Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "In-Store PvP (Same-Cabinet VS)",
-                "Each PC in the room needs a unique Cabinet seat number (1 = Host, 2/3/4 = Clients).",
-            );
-            ui.horizontal_wrapped(|ui| {
-                for (seat, lbl) in [
-                    (0u8, "Disabled (Solo)"),
-                    (1, "Cabinet 1 (Host)"),
-                    (2, "Cabinet 2"),
-                    (3, "Cabinet 3"),
-                    (4, "Cabinet 4"),
-                ] {
-                    let sel = self.srv.cabinet_seat == seat;
-                    let btn = egui::Button::new(RichText::new(lbl).strong())
-                        .fill(if sel { ACCENT_RED } else { Color32::from_rgb(30, 36, 52) })
-                        .rounding(Rounding::same(6.0));
-                    if ui.add(btn).clicked() {
-                        self.srv.cabinet_seat = seat;
+        // In-Store Cabinet + Host IP
+        surface().show(ui, |ui| {
+            egui::Grid::new("mp_grid").num_columns(2).spacing([18.0, 12.0]).show(ui, |ui| {
+                ui.label("Your IP");
+                ui.horizontal(|ui| {
+                    let show = if self.detected_ip.is_empty() { "—" } else { &self.detected_ip };
+                    ui.label(RichText::new(show).strong());
+                    if !self.detected_ip.is_empty() && ui.small_button("Copy").clicked() {
+                        ctx.copy_text(self.detected_ip.clone());
+                        self.set_ok("IP copied");
                     }
-                }
-            });
-            ui.add_space(6.0);
-            let detail = match self.srv.cabinet_seat {
-                0 => "Single Seat (DIPSW 07 · 192.168.158.5) — In-Store PvP is locked.".to_owned(),
-                1 => "Seat 1 Host (DIPSW 03 · 192.168.158.6 · UDP 32410/32411/32420) — In-Store PvP UNLOCKED!".to_owned(),
-                s => format!(
-                    "Seat {s} Client (UDP 32410/32420 -> {}) — In-Store PvP UNLOCKED!",
-                    if self.srv.host_ip.is_empty() {
-                        "enter Host IP above"
-                    } else {
-                        &self.srv.host_ip
+                    if ui.small_button("Refresh").clicked() {
+                        self.detected_ip = detect_radmin_or_lan_ip();
                     }
-                ),
-            };
-            ui.label(RichText::new(detail).size(12.0).color(ACCENT_AMBER));
-        });
-
-        ui.add_space(12.0);
-
-        // Online Matchmaking & Latency Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "Online Matchmaking & Latency Tolerance",
-                "In-memory patch raises the arcade 200ms ping cap so Radmin VPN matches play smoothly.",
-            );
-            egui::Grid::new("mp_tuning_grid")
-                .num_columns(2)
-                .spacing([16.0, 10.0])
-                .show(ui, |ui| {
-                    ui.label("Players per Room (Matchmaking):");
-                    ui.horizontal(|ui| {
-                        for n in [2usize, 3, 4] {
-                            ui.selectable_value(&mut self.srv.matching_players, n, format!("{n} players"));
-                        }
-                    });
-                    ui.end_row();
-
-                    ui.label("Max Ping Tolerance:");
-                    ui.add(egui::Slider::new(&mut self.srv.max_ping_ms, 200..=5000).suffix(" ms"));
-                    ui.end_row();
-
-                    ui.label("Host Ports:");
-                    ui.horizontal(|ui| {
-                        ui.label("Matching TCP:");
-                        ui.add(egui::DragValue::new(&mut self.srv.matching_port).range(1024..=65535));
-                        ui.add_space(10.0);
-                        ui.label("Relay UDP:");
-                        ui.add(egui::DragValue::new(&mut self.srv.relay_port).range(1024..=65535));
-                    });
-                    ui.end_row();
                 });
+                ui.end_row();
+
+                ui.label("Host IP");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.srv.host_ip)
+                        .hint_text("26.x.x.x")
+                        .desired_width(210.0),
+                );
+                ui.end_row();
+
+                ui.label("In-Store Cabinet");
+                ui.horizontal(|ui| {
+                    for (seat, lbl) in [(0u8, "Off"), (1, "1"), (2, "2"), (3, "3"), (4, "4")] {
+                        let sel = self.srv.cabinet_seat == seat;
+                        let btn = egui::Button::new(RichText::new(lbl).strong())
+                            .fill(if sel { ACCENT } else { Color32::from_rgb(24, 29, 41) })
+                            .rounding(Rounding::same(6.0))
+                            .min_size(Vec2::new(38.0, 26.0));
+                        if ui.add(btn).clicked() {
+                            self.srv.cabinet_seat = seat;
+                        }
+                    }
+                });
+                ui.end_row();
+
+                ui.label("Players");
+                ui.horizontal(|ui| {
+                    for n in [2usize, 3, 4] {
+                        ui.selectable_value(&mut self.srv.matching_players, n, format!("{n}P"));
+                    }
+                });
+                ui.end_row();
+
+                ui.label("Max Ping");
+                ui.add(egui::Slider::new(&mut self.srv.max_ping_ms, 200..=5000).suffix(" ms"));
+                ui.end_row();
+            });
 
             ui.add_space(10.0);
-            if ui.button("Open Firewall Ports").clicked() {
+            if ui.small_button("Open Firewall Ports").clicked() {
                 match open_firewall_ports(self.srv.matching_port, self.srv.relay_port) {
                     Ok(msg) => self.set_ok(msg),
                     Err(e) => self.set_err(e),
@@ -906,261 +792,246 @@ impl IdacLauncherApp {
         });
     }
 
-    fn ui_events(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Offline Events & Collabs (Season 5)").size(20.0).strong());
-        ui.label(
-            RichText::new("Configure which Collabo, Expansion Mode, and offline events are active in the embedded server (idac-server.toml).")
-                .size(12.5)
-                .color(TEXT_MUTED),
-        );
-        ui.add_space(12.0);
+    fn ui_events(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.label(RichText::new("Events").size(20.0).strong());
+        ui.add_space(10.0);
 
-        card_frame().show(ui, |ui| {
-            section_title(ui, "Collabs & Special Modes", "");
-            egui::Grid::new("collab_grid")
-                .num_columns(2)
-                .spacing([16.0, 10.0])
-                .show(ui, |ui| {
-                    ui.label("Store Name (Teams / Cabinet):");
-                    ui.add(egui::TextEdit::singleline(&mut self.srv.store_name).desired_width(260.0));
-                    ui.end_row();
-
-                    ui.label("Active Collabo Event (Stamp/Rally):");
-                    let current_collabo = COLLABO_OPTIONS
+        ui.columns(2, |cols| {
+            // Left Column: Minimal Event Selectors
+            surface().show(&mut cols[0], |ui| {
+                egui::Grid::new("evt_grid").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+                    ui.label("Collabo");
+                    let cur_c = COLLABO_OPTIONS
                         .iter()
                         .find(|(id, _)| *id == self.srv.collabo_id)
                         .map(|(_, s)| *s)
-                        .unwrap_or("12 - MF Ghost (Anime)");
-                    egui::ComboBox::from_id_salt("collabo_cb")
-                        .width(300.0)
-                        .selected_text(current_collabo)
+                        .unwrap_or("MF Ghost");
+                    let prev_c = self.srv.collabo_id;
+                    egui::ComboBox::from_id_salt("c_cb")
+                        .width(210.0)
+                        .selected_text(cur_c)
                         .show_ui(ui, |ui| {
                             for &(id, label) in COLLABO_OPTIONS {
                                 ui.selectable_value(&mut self.srv.collabo_id, id, label);
                             }
                         });
+                    if self.srv.collabo_id != prev_c {
+                        self.preview_focus = EventPreviewFocus::Collabo;
+                    }
                     ui.end_row();
 
-                    ui.label("Expansion Mode (Kaiji / Touhou):");
-                    let current_exp = EXPANSION_OPTIONS
+                    ui.label("Expansion");
+                    let cur_e = EXPANSION_OPTIONS
                         .iter()
                         .find(|(id, _)| *id == self.srv.expansion_content_id)
                         .map(|(_, s)| *s)
                         .unwrap_or("Both");
-                    egui::ComboBox::from_id_salt("expansion_cb")
-                        .width(300.0)
-                        .selected_text(current_exp)
+                    let prev_e = self.srv.expansion_content_id;
+                    egui::ComboBox::from_id_salt("e_cb")
+                        .width(210.0)
+                        .selected_text(cur_e)
                         .show_ui(ui, |ui| {
                             for &(id, label) in EXPANSION_OPTIONS {
                                 ui.selectable_value(&mut self.srv.expansion_content_id, id, label);
                             }
                         });
+                    if self.srv.expansion_content_id != prev_e {
+                        self.preview_focus = EventPreviewFocus::Expansion;
+                    }
                     ui.end_row();
 
-                    ui.label("Expansion Starting Map (0..5):");
-                    ui.add(egui::Slider::new(&mut self.srv.expansion_map_id, 0..=5));
-                    ui.end_row();
-
-                    ui.label("Special Mode in Mode Select:");
-                    let current_sp = SPECIAL_STORY_OPTIONS
+                    ui.label("Special");
+                    let cur_s = SPECIAL_STORY_OPTIONS
                         .iter()
                         .find(|(id, _)| *id == self.srv.special_story_type)
                         .map(|(_, s)| *s)
                         .unwrap_or("Disabled");
-                    egui::ComboBox::from_id_salt("special_cb")
-                        .width(300.0)
-                        .selected_text(current_sp)
+                    let prev_s = self.srv.special_story_type;
+                    egui::ComboBox::from_id_salt("s_cb")
+                        .width(210.0)
+                        .selected_text(cur_s)
                         .show_ui(ui, |ui| {
                             for &(id, label) in SPECIAL_STORY_OPTIONS {
                                 ui.selectable_value(&mut self.srv.special_story_type, id, label);
                             }
                         });
+                    if self.srv.special_story_type != prev_s {
+                        self.preview_focus = EventPreviewFocus::Special;
+                    }
+                    ui.end_row();
+
+                    ui.label("Store Name");
+                    ui.add(egui::TextEdit::singleline(&mut self.srv.store_name).desired_width(210.0));
                     ui.end_row();
                 });
-        });
 
-        ui.add_space(12.0);
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(8.0);
 
-        card_frame().show(ui, |ui| {
-            section_title(ui, "Active Events & Arcade Extras", "");
-            ui.columns(2, |cols| {
-                cols[0].checkbox(&mut self.srv.enable_stamp_event, "Play Stamp / Collab Rally");
-                cols[0].checkbox(&mut self.srv.enable_battle_gift_event, "Battle Gift Event");
-                cols[0].checkbox(&mut self.srv.enable_round_event, "Round Event");
-                cols[0].checkbox(&mut self.srv.enable_timetrial_event, "Time Trial Event");
+                ui.columns(2, |c| {
+                    c[0].checkbox(&mut self.srv.enable_stamp_event, "Play Stamp");
+                    c[0].checkbox(&mut self.srv.enable_battle_gift_event, "Battle Gift");
+                    c[0].checkbox(&mut self.srv.enable_round_event, "Round Event");
+                    c[0].checkbox(&mut self.srv.enable_timetrial_event, "Time Trial");
+                    c[1].checkbox(&mut self.srv.enable_league_rewards, "League");
+                    c[1].checkbox(&mut self.srv.sandbox_free_tickets, "Sandbox Tickets");
+                    c[1].checkbox(&mut self.gfx.auto_card, "Auto-Card");
+                    c[1].checkbox(&mut self.gfx.skip_maintenance, "Timewarp");
+                });
+            });
 
-                cols[1].checkbox(&mut self.srv.enable_league_rewards, "League Rewards");
-                cols[1].checkbox(
-                    &mut self.srv.sandbox_free_tickets,
-                    "Sandbox Mode (Refill FT/Dress-Up Tickets & Cash)",
-                );
-                cols[1].separator();
-                cols[1].checkbox(&mut self.gfx.auto_card, "Auto-Touch Aime Card on Start");
-                cols[1].checkbox(&mut self.gfx.skip_maintenance, "Skip Maintenance Hours (Timewarp)");
+            // Right Column: Live Game Attract Screen + Rewards Preview
+            let (art_file, title, badge, rewards) = self.current_event_preview();
+            surface().show(&mut cols[1], |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(badge).size(10.5).strong().color(ACCENT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        for (f, lbl) in [
+                            (EventPreviewFocus::Special, "Special"),
+                            (EventPreviewFocus::Expansion, "Expansion"),
+                            (EventPreviewFocus::Collabo, "Collabo"),
+                        ] {
+                            ui.selectable_value(&mut self.preview_focus, f, lbl);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+
+                let avail_w = ui.available_width();
+                let img_h = (avail_w * 9.0 / 16.0).clamp(160.0, 240.0);
+                if let Some(tex) = self.get_art_texture(ctx, art_file) {
+                    ui.add(
+                        egui::Image::new(tex)
+                            .fit_to_exact_size(Vec2::new(avail_w, img_h))
+                            .rounding(Rounding::same(6.0)),
+                    );
+                } else {
+                    egui::Frame::none()
+                        .fill(BG_CANVAS)
+                        .rounding(Rounding::same(6.0))
+                        .show(ui, |ui| {
+                            ui.set_min_size(Vec2::new(avail_w, img_h));
+                            ui.centered_and_justified(|ui| {
+                                ui.label(RichText::new("Run extract-event-art.py to load attract screen").size(11.5).color(TEXT_LO));
+                            });
+                        });
+                }
+
+                ui.add_space(10.0);
+                ui.label(RichText::new(title).size(15.5).strong().color(TEXT_HI));
+                ui.add_space(4.0);
+                for r in rewards {
+                    ui.label(RichText::new(format!("• {r}")).size(12.0).color(TEXT_LO));
+                }
             });
         });
     }
 
-    fn ui_proton_wine(&mut self, ui: &mut egui::Ui) {
+    fn ui_proton(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Proton / Wine Runtime (Linux)").size(20.0).strong());
+            ui.label(RichText::new("Proton / Wine").size(20.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Rescan Proton / Wine").clicked() {
+                if ui.small_button("Rescan").clicked() {
                     self.refresh_runners();
-                    self.set_ok(format!("Found {} Proton/Wine runner(s).", self.runners.len()));
+                    self.set_ok(format!("{} runner(s) found", self.runners.len()));
                 }
             });
         });
-        ui.label(
-            RichText::new("Auto-detects Steam Proton, GE-Proton (compatibilitytools.d), Lutris, Heroic, Bottles, and System Wine. You can also add any custom Proton/Wine path below.")
-                .size(12.5)
-                .color(TEXT_MUTED),
-        );
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
-        // Detected Runners Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "Active Proton / Wine Runner",
-                "WINEDLLOVERRIDES=\"dxgi=n,b\" is injected automatically so dxgi.dll loads cleanly.",
-            );
-
-            if self.runners.is_empty() {
-                ui.label(
-                    RichText::new("No Proton or Wine installations auto-detected on this system. Add a custom runner below.")
-                        .size(12.5)
-                        .color(ACCENT_AMBER),
-                );
-            } else {
-                let selected_label = self
-                    .runners
-                    .iter()
-                    .find(|r| r.path == self.gfx.proton_wine_path)
-                    .map(RunnerEntry::display_label)
-                    .unwrap_or_else(|| {
-                        if self.gfx.proton_wine_path.is_empty() {
-                            "Auto (first detected)".to_owned()
-                        } else {
-                            self.gfx.proton_wine_path.clone()
-                        }
-                    });
-
-                egui::ComboBox::from_id_salt("proton_wine_cb")
-                    .width(520.0)
-                    .selected_text(selected_label)
-                    .show_ui(ui, |ui| {
-                        for r in &self.runners {
-                            ui.selectable_value(
-                                &mut self.gfx.proton_wine_path,
-                                r.path.clone(),
-                                r.display_label(),
-                            );
-                        }
-                    });
-
-                ui.add_space(6.0);
-                if !self.gfx.proton_wine_path.is_empty() {
-                    ui.label(
-                        RichText::new(format!("Selected binary: {}", self.gfx.proton_wine_path))
-                            .size(11.5)
-                            .color(ACCENT_CYAN),
-                    );
-                }
-            }
-        });
-
-        ui.add_space(12.0);
-
-        // Add Custom Proton / Wine Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "Add Custom Proton / Wine",
-                "Paste a Proton/Wine folder (e.g. ~/GE-Proton9-20) or direct executable path (e.g. /opt/wine-staging/bin/wine).",
-            );
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.custom_runner_input)
-                        .hint_text("/home/user/GE-Proton9-20  or  /usr/bin/wine")
-                        .desired_width(480.0),
-                );
-                if ui.button("Add Runner").clicked() {
-                    let raw = self.custom_runner_input.trim().to_owned();
-                    match resolve_custom_runner(&raw) {
-                        Ok(entry) => {
-                            if !self.gfx.custom_runners.iter().any(|p| p == &entry.path) {
-                                self.gfx.custom_runners.push(entry.path.clone());
+        surface().show(ui, |ui| {
+            egui::Grid::new("proton_grid").num_columns(2).spacing([14.0, 12.0]).show(ui, |ui| {
+                ui.label("Runner");
+                if self.runners.is_empty() {
+                    ui.label(RichText::new("None detected").color(WARN_AMBER));
+                } else {
+                    let sel_lbl = self
+                        .runners
+                        .iter()
+                        .find(|r| r.path == self.gfx.proton_wine_path)
+                        .map(RunnerEntry::display_label)
+                        .unwrap_or_else(|| "Auto".into());
+                    egui::ComboBox::from_id_salt("pw_cb")
+                        .width(420.0)
+                        .selected_text(sel_lbl)
+                        .show_ui(ui, |ui| {
+                            for r in &self.runners {
+                                ui.selectable_value(&mut self.gfx.proton_wine_path, r.path.clone(), r.display_label());
                             }
-                            self.gfx.proton_wine_path = entry.path.clone();
-                            self.custom_runner_input.clear();
-                            self.refresh_runners();
-                            self.set_ok(format!("Added custom runner: {}", entry.display_label()));
-                        }
-                        Err(e) => self.set_err(e),
-                    }
+                        });
                 }
+                ui.end_row();
+
+                ui.label("Add Custom");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.custom_runner_input)
+                            .hint_text("~/GE-Proton9-20 or /usr/bin/wine")
+                            .desired_width(350.0),
+                    );
+                    if ui.button("Add").clicked() {
+                        let raw = self.custom_runner_input.trim().to_owned();
+                        match resolve_custom_runner(&raw) {
+                            Ok(entry) => {
+                                if !self.gfx.custom_runners.iter().any(|p| p == &entry.path) {
+                                    self.gfx.custom_runners.push(entry.path.clone());
+                                }
+                                self.gfx.proton_wine_path = entry.path.clone();
+                                self.custom_runner_input.clear();
+                                self.refresh_runners();
+                                self.set_ok(format!("Added {}", entry.name));
+                            }
+                            Err(e) => self.set_err(e),
+                        }
+                    }
+                });
+                ui.end_row();
+
+                ui.label("Prefix");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.gfx.wine_prefix)
+                        .hint_text("~/.local/share/rea-initiald/wine-prefix/initiald")
+                        .desired_width(420.0),
+                );
+                ui.end_row();
+
+                ui.label("Options");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.gfx.enable_esync, "Esync");
+                    ui.checkbox(&mut self.gfx.enable_fsync, "Fsync");
+                    ui.checkbox(&mut self.gfx.enable_gamescope, "Gamescope");
+                });
+                ui.end_row();
             });
 
             if !self.gfx.custom_runners.is_empty() {
                 ui.add_space(10.0);
-                ui.label(RichText::new("Saved Custom Runners:").size(12.0).strong().color(TEXT_MUTED));
                 let mut remove_idx: Option<usize> = None;
-                for (idx, p) in self.gfx.custom_runners.iter().enumerate() {
+                for (i, p) in self.gfx.custom_runners.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        let is_sel = self.gfx.proton_wine_path == *p;
-                        if ui.selectable_label(is_sel, p).clicked() {
+                        if ui.selectable_label(self.gfx.proton_wine_path == *p, p).clicked() {
                             self.gfx.proton_wine_path = p.clone();
                         }
-                        if ui.small_button("Remove").clicked() {
-                            remove_idx = Some(idx);
+                        if ui.small_button("×").clicked() {
+                            remove_idx = Some(i);
                         }
                     });
                 }
-                if let Some(idx) = remove_idx {
-                    let removed = self.gfx.custom_runners.remove(idx);
-                    if self.gfx.proton_wine_path == removed {
+                if let Some(i) = remove_idx {
+                    let rem = self.gfx.custom_runners.remove(i);
+                    if self.gfx.proton_wine_path == rem {
                         self.gfx.proton_wine_path.clear();
                     }
                     self.refresh_runners();
-                    self.set_ok("Custom runner removed.");
                 }
             }
-        });
-
-        ui.add_space(12.0);
-
-        // Wine Prefix & Linux Performance Card
-        card_frame().show(ui, |ui| {
-            section_title(
-                ui,
-                "Wine Prefix & Linux Performance",
-                "Used for STEAM_COMPAT_DATA_PATH (Proton) or WINEPREFIX (Wine).",
-            );
-            egui::Grid::new("linux_prefix_grid")
-                .num_columns(2)
-                .spacing([14.0, 10.0])
-                .show(ui, |ui| {
-                    ui.label("Wine Prefix / Compatdata:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.gfx.wine_prefix)
-                            .hint_text("~/.local/share/rea-initiald/wine-prefix/initiald")
-                            .desired_width(440.0),
-                    );
-                    ui.end_row();
-                });
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.gfx.enable_esync, "Enable Esync");
-                ui.checkbox(&mut self.gfx.enable_fsync, "Enable Fsync");
-                ui.checkbox(&mut self.gfx.enable_gamescope, "Wrap with Gamescope");
-            });
         });
     }
 }
 
 fn quality_combo(ui: &mut egui::Ui, label: &str, id: &str, value: &mut u8) {
-    let names = ["Low (0)", "Medium (1)", "High (2)", "Epic (3)"];
+    let names = ["Low", "Medium", "High", "Epic"];
     ui.label(label);
     let idx = (*value as usize).min(names.len() - 1);
     egui::ComboBox::from_id_salt(id)
@@ -1186,13 +1057,13 @@ fn level_combo(ui: &mut egui::Ui, id: &str, value: &mut u8, names: &[&str]) {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("IDACS5 PC — Initial D THE ARCADE Season 5 Launcher")
-            .with_inner_size([1060.0, 720.0])
-            .with_min_inner_size([900.0, 620.0]),
+            .with_title("IDACS5 PC")
+            .with_inner_size([960.0, 620.0])
+            .with_min_inner_size([840.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "IDACS5 PC Launcher",
+        "IDACS5 PC",
         options,
         Box::new(|cc| Ok(Box::new(IdacLauncherApp::new(cc)))),
     )

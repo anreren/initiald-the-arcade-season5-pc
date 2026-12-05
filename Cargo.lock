@@ -872,6 +872,7 @@ name = "initiald-the-arcade-season5-pc"
 version = "0.2.0"
 dependencies = [
  "eframe",
+ "image",
  "serde_json",
  "windows-sys 0.59.0",
 ]

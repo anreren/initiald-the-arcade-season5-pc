@@ -612,6 +612,7 @@ pub struct LauncherPaths {
     pub idacs5_log: PathBuf,
     pub game_log: PathBuf,
     pub saves_dir: PathBuf,
+    pub event_art_dir: PathBuf,
 }
 
 impl LauncherPaths {
@@ -670,6 +671,7 @@ impl LauncherPaths {
             idacs5_log: app_dir.join("idacs5-pc.log"),
             game_log: run_dir.join("App/DAC/WindowsNoEditor/GameProject/Saved/Logs/GameProject.log"),
             saves_dir: app_dir.join("saves"),
+            event_art_dir: app_dir.join("event-art"),
             ue4_config_dir,
             runtime_dir,
             wal_root,

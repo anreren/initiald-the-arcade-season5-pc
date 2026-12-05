@@ -16,10 +16,11 @@ required-features = ["launcher"]
 
 [features]
 default = []
-launcher = ["dep:eframe"]
+launcher = ["dep:eframe", "dep:image"]
 
 [dependencies]
 eframe = { version = "0.29", optional = true, default-features = false, features = ["glow", "default_fonts"] }
+image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
 serde_json = "1.0"
 
 [target.'cfg(windows)'.dependencies]
