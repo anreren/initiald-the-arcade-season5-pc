@@ -511,6 +511,96 @@ pub fn build_boot_special_mode_data(story_type: u32, start_dt: u64, end_dt: u64)
     })
 }
 
+/// Builds Season 5 `avatar_gacha_data` for `Boot/getGachaData` (parser at RVA `0x641cf2..0x6420ea`
+/// and `0x643b76`). Unlocks the Factory Avatar Shop / Avatar Gacha (`gacha_type` 0 = Standard,
+/// 1 = Premium) using verified 1-based Season 5 `DT_AvatarSystemItem_*` reward IDs:
+/// - `9` = Face, `10` = Eye, `11` = Mouth, `12` = Hair, `13` = Glasses,
+/// - `14` = FaceAccessory, `15` = Body, `18` = BG, `20` = Special.
+pub fn build_boot_gacha_data(start_dt: u64, end_dt: u64) -> Value {
+    // 50 verified Season 5 items per banner, rate = 2 each (sum = 100).
+    let standard_pool: &[(u32, u32, u32)] = &[
+        // (reward_category, reward_type, pickup_flag)
+        // Featured Pickups (BG, Body, Hair, Glasses)
+        (18, 10, 1), (18, 11, 1), (15, 10, 1), (15, 11, 1), (12, 20, 1),
+        // Bodies (DT_AvatarSystemItem_Body: 1..525)
+        (15, 2, 0), (15, 3, 0), (15, 4, 0), (15, 5, 0), (15, 6, 0),
+        (15, 7, 0), (15, 8, 0), (15, 9, 0), (15, 12, 0), (15, 13, 0),
+        // Hair (DT_AvatarSystemItem_Hair: 1..1041)
+        (12, 2, 0), (12, 3, 0), (12, 4, 0), (12, 5, 0), (12, 10, 0),
+        (12, 15, 0), (12, 25, 0), (12, 30, 0), (12, 35, 0), (12, 40, 0),
+        // Backgrounds (DT_AvatarSystemItem_BG: 1..211)
+        (18, 2, 0), (18, 3, 0), (18, 4, 0), (18, 5, 0), (18, 6, 0),
+        (18, 7, 0), (18, 8, 0), (18, 9, 0), (18, 12, 0), (18, 13, 0),
+        // Glasses (DT_AvatarSystemItem_Glasses: 1..50)
+        (13, 1, 0), (13, 2, 0), (13, 3, 0), (13, 4, 0), (13, 5, 0),
+        // Face Accessories (DT_AvatarSystemItem_FaceAccessory: 1..72)
+        (14, 1, 0), (14, 2, 0), (14, 3, 0), (14, 4, 0), (14, 5, 0),
+        // Eyes / Mouth / Face
+        (10, 2, 0), (10, 3, 0), (11, 2, 0), (11, 3, 0), (9, 2, 0),
+    ];
+
+    let premium_pool: &[(u32, u32, u32)] = &[
+        // Featured Pickups (Special, BG, Body, Hair)
+        (20, 1, 1), (20, 2, 1), (20, 3, 1), (20, 4, 1), (18, 100, 1),
+        // Season 5 Backgrounds (BG: 14..120)
+        (18, 14, 0), (18, 20, 0), (18, 25, 0), (18, 30, 0), (18, 40, 0),
+        (18, 50, 0), (18, 60, 0), (18, 70, 0), (18, 80, 0), (18, 90, 0),
+        // Bodies (Body: 20..120)
+        (15, 20, 0), (15, 25, 0), (15, 30, 0), (15, 35, 0), (15, 40, 0),
+        (15, 50, 0), (15, 60, 0), (15, 70, 0), (15, 80, 0), (15, 90, 0),
+        // Hair (Hair: 50..200)
+        (12, 50, 0), (12, 60, 0), (12, 70, 0), (12, 80, 0), (12, 90, 0),
+        (12, 100, 0), (12, 110, 0), (12, 120, 0), (12, 130, 0), (12, 140, 0),
+        // Glasses (Glasses: 10..40)
+        (13, 10, 0), (13, 15, 0), (13, 20, 0), (13, 25, 0), (13, 30, 0),
+        // Face Accessories (FaceAccessory: 10..50)
+        (14, 10, 0), (14, 15, 0), (14, 20, 0), (14, 25, 0), (14, 30, 0),
+        // Eyes / Mouth / Face
+        (10, 10, 0), (10, 20, 0), (11, 10, 0), (11, 15, 0), (9, 10, 0),
+    ];
+
+    let build_rewards = |pool: &[(u32, u32, u32)], base_id: u32| -> Vec<Value> {
+        pool.iter()
+            .enumerate()
+            .map(|(idx, &(cat, typ, pickup))| {
+                json!({
+                    "reward_id": base_id + idx as u32,
+                    "reward_category": cat,
+                    "reward_type": typ,
+                    "rate": 2,
+                    "pickup_flag": pickup
+                })
+            })
+            .collect()
+    };
+
+    json!({
+        "status_code": "0",
+        "avatar_gacha_data": [
+            {
+                "avatar_gacha_id": 1,
+                "avatar_gacha_nm": "IDACS5 STANDARD GACHA",
+                "gacha_type": 0,
+                "save_filename": "",
+                "use_ticket_cnt": 1,
+                "start_dt": start_dt,
+                "end_dt": end_dt,
+                "gacha_reward": build_rewards(standard_pool, 1)
+            },
+            {
+                "avatar_gacha_id": 2,
+                "avatar_gacha_nm": "IDACS5 PREMIUM GACHA",
+                "gacha_type": 1,
+                "save_filename": "",
+                "use_ticket_cnt": 1,
+                "start_dt": start_dt,
+                "end_dt": end_dt,
+                "gacha_reward": build_rewards(premium_pool, 101)
+            }
+        ]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,5 +633,21 @@ mod tests {
         assert_eq!(contents[0]["general_flag"], 7);
 
         let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn boot_gacha_data_has_valid_banners_and_rates() {
+        let gacha = build_boot_gacha_data(1_577_836_800, 2_147_483_647);
+        assert_eq!(gacha["status_code"], "0");
+        let banners = gacha["avatar_gacha_data"].as_array().unwrap();
+        assert_eq!(banners.len(), 2);
+        assert_eq!(banners[0]["gacha_type"], 0);
+        assert_eq!(banners[1]["gacha_type"], 1);
+        for b in banners {
+            let rewards = b["gacha_reward"].as_array().unwrap();
+            assert_eq!(rewards.len(), 50);
+            let total_rate: u64 = rewards.iter().map(|r| r["rate"].as_u64().unwrap()).sum();
+            assert_eq!(total_rate, 100);
+        }
     }
 }

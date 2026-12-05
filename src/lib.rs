@@ -6,8 +6,6 @@ pub mod indrun;
 pub mod launcher_cfg;
 pub mod matching;
 #[cfg(windows)]
-pub mod menu_patch;
-#[cfg(windows)]
 pub mod net_hook;
 #[cfg(windows)]
 pub mod net_patch;
@@ -47,7 +45,6 @@ pub unsafe extern "system" fn DllMain(
             .name("idac-reimagined-init".into())
             .spawn(|| {
                 indrun::spawn_indrun_patch_thread();
-                menu_patch::spawn_menu_patch_thread();
                 net_patch::spawn_net_patch_thread();
                 let cfg = server_config::get_server_config();
                 relay::spawn_echo_responders();

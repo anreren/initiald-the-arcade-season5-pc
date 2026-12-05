@@ -872,6 +872,246 @@ pub fn download_official_runtime(dest_dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
+pub const APP_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+pub const GITHUB_REPO: &str = "anreren/initiald-the-arcade-season5-pc";
+
+#[derive(Debug, Clone)]
+pub struct ReleaseInfo {
+    pub tag: String,
+    pub launcher_url: String,
+    pub dxgi_url: Option<String>,
+    pub is_newer: bool,
+}
+
+pub fn parse_semver(tag: &str) -> (u32, u32, u32) {
+    let clean = tag.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split('-').next().unwrap_or(clean);
+    let mut parts = core.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+pub fn is_newer_version(current: &str, latest: &str) -> bool {
+    parse_semver(latest) > parse_semver(current)
+}
+
+/// Removes a leftover `.old` launcher binary from a previous Windows self-update.
+pub fn cleanup_old_update_binary() {
+    if let Ok(exe) = std::env::current_exe() {
+        let old = exe.with_extension("old");
+        if old.is_file() {
+            let _ = fs::remove_file(&old);
+        }
+    }
+}
+
+fn fetch_url_text(url: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let u = url.replace('\'', "''");
+        let ps = format!(
+            "$ErrorActionPreference = 'Stop'; \
+             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+             (Invoke-WebRequest -Uri '{u}' -Headers @{{'User-Agent'='idacs5-launcher'}} -UseBasicParsing).Content"
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+            .output()
+            .map_err(|e| format!("Failed to run PowerShell: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(if err.is_empty() {
+                "GitHub request failed".into()
+            } else {
+                err
+            });
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+    #[cfg(not(windows))]
+    {
+        let out = Command::new("curl")
+            .args(["-fsSL", "-H", "User-Agent: idacs5-launcher", url])
+            .output()
+            .map_err(|e| format!("Failed to run curl: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(if err.is_empty() {
+                "GitHub request failed".into()
+            } else {
+                err
+            });
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    #[cfg(windows)]
+    {
+        let u = url.replace('\'', "''");
+        let d = dest.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "$ErrorActionPreference = 'Stop'; \
+             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+             Invoke-WebRequest -Uri '{u}' -Headers @{{'User-Agent'='idacs5-launcher'}} -OutFile '{d}' -UseBasicParsing"
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+            .output()
+            .map_err(|e| format!("Failed to run PowerShell: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(if err.is_empty() {
+                "Download failed".into()
+            } else {
+                err
+            });
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let out = Command::new("curl")
+            .args([
+                "-fL",
+                "-H",
+                "User-Agent: idacs5-launcher",
+                url,
+                "-o",
+                &dest.to_string_lossy(),
+            ])
+            .output()
+            .map_err(|e| format!("Failed to run curl: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(if err.is_empty() {
+                "Download failed".into()
+            } else {
+                err
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Checks GitHub Releases for the latest `initiald-the-arcade-season5-pc` build.
+pub fn check_github_update() -> Result<ReleaseInfo, String> {
+    let api_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+    let body = fetch_url_text(&api_url)?;
+    let json: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("Invalid GitHub API response: {e}"))?;
+
+    let tag = json["tag_name"]
+        .as_str()
+        .ok_or_else(|| "Release tag missing".to_owned())?
+        .to_owned();
+
+    let expected_launcher = if cfg!(windows) {
+        "idacs5-launcher.exe"
+    } else {
+        "idacs5-launcher-linux-x86_64"
+    };
+
+    let mut launcher_url = String::new();
+    let mut dxgi_url = None;
+    if let Some(assets) = json["assets"].as_array() {
+        for a in assets {
+            let name = a["name"].as_str().unwrap_or("");
+            let dl = a["browser_download_url"].as_str().unwrap_or("");
+            if dl.is_empty() {
+                continue;
+            }
+            if name.eq_ignore_ascii_case(expected_launcher) {
+                launcher_url = dl.to_owned();
+            } else if name.eq_ignore_ascii_case("dxgi.dll") {
+                dxgi_url = Some(dl.to_owned());
+            }
+        }
+    }
+
+    if launcher_url.is_empty() {
+        return Err(format!("Asset '{expected_launcher}' not found in {tag}"));
+    }
+
+    let is_newer = is_newer_version(APP_VERSION, &tag);
+    Ok(ReleaseInfo {
+        tag,
+        launcher_url,
+        dxgi_url,
+        is_newer,
+    })
+}
+
+/// Downloads the latest `dxgi.dll` and launcher binary from GitHub, replaces the running
+/// executable cleanly, and spawns the updated launcher.
+pub fn apply_github_update(info: &ReleaseInfo, paths: &LauncherPaths) -> Result<(), String> {
+    let cur_exe = std::env::current_exe()
+        .map_err(|e| format!("Cannot resolve current executable path: {e}"))?;
+    let exe_dir = cur_exe
+        .parent()
+        .ok_or_else(|| "Cannot resolve executable directory".to_owned())?;
+
+    // 1. Update dxgi.dll (adjacent + WAL runtime Win64 + game Win64 if present)
+    if let Some(ref dxgi_url) = info.dxgi_url {
+        let tmp_dxgi = exe_dir.join("dxgi.dll.new");
+        download_file(dxgi_url, &tmp_dxgi)?;
+        let adj_dxgi = exe_dir.join("dxgi.dll");
+        let _ = fs::copy(&tmp_dxgi, &adj_dxgi);
+        if let Some(parent) = paths.dxgi_dll.parent() {
+            if parent.is_dir() {
+                let _ = fs::copy(&tmp_dxgi, &paths.dxgi_dll);
+            }
+        }
+        if let Some(game_bin) = paths.game_exe.parent() {
+            if game_bin.is_dir() {
+                let _ = fs::copy(&tmp_dxgi, game_bin.join("dxgi.dll"));
+            }
+        }
+        let _ = fs::remove_file(&tmp_dxgi);
+    }
+
+    // 2. Download new launcher binary into same directory for atomic rename
+    let tmp_exe = exe_dir.join(if cfg!(windows) {
+        "idacs5-launcher.exe.new"
+    } else {
+        ".idacs5-launcher.new"
+    });
+    download_file(&info.launcher_url, &tmp_exe)?;
+
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_exe, fs::Permissions::from_mode(0o755));
+        fs::rename(&tmp_exe, &cur_exe)
+            .map_err(|e| format!("Failed to replace launcher binary: {e}"))?;
+    }
+
+    #[cfg(windows)]
+    {
+        let old_exe = cur_exe.with_extension("old");
+        let _ = fs::remove_file(&old_exe);
+        fs::rename(&cur_exe, &old_exe)
+            .map_err(|e| format!("Failed to stage current executable: {e}"))?;
+        if let Err(e) = fs::rename(&tmp_exe, &cur_exe) {
+            let _ = fs::rename(&old_exe, &cur_exe);
+            return Err(format!("Failed to install updated executable: {e}"));
+        }
+    }
+
+    // 3. Relaunch updated binary
+    Command::new(&cur_exe)
+        .spawn()
+        .map_err(|e| format!("Updated, but failed to restart launcher: {e}"))?;
+    Ok(())
+}
+
 /// If `dxgi.dll` sits next to `idacs5-launcher(.exe)` and is missing from the runtime/game Win64 folder,
 /// copies it into place automatically so users don't have to install it manually.
 pub fn auto_install_adjacent_dxgi(paths: &LauncherPaths) {
@@ -1199,5 +1439,15 @@ mod tests {
         assert!(xelan.contains("TENTATIVE_LAN_SERVER_ON,0,"));
         assert!(xelan.contains("TENTATIVE_LAN_SERVER_FIND_TYPE,1,"));
         assert!(xelan.contains("TENTATIVE_LAN_SERVER_IP,26.15.92.155,"));
+    }
+
+    #[test]
+    fn semver_comparison_handles_v_prefix_and_prerelease() {
+        assert!(is_newer_version("v0.3.5", "v0.3.6"));
+        assert!(is_newer_version("v0.3.6", "v0.4.0"));
+        assert!(is_newer_version("0.3.6", "v1.0.0"));
+        assert!(!is_newer_version("v0.3.6", "v0.3.6"));
+        assert!(!is_newer_version("v0.3.6", "v0.3.5"));
+        assert!(!is_newer_version("v0.3.6", "v0.3.6-rc1"));
     }
 }

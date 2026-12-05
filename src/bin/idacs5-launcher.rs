@@ -9,10 +9,11 @@ use std::thread;
 use eframe::egui::{self, Color32, ColorImage, Margin, RichText, Rounding, Stroke, TextureHandle, Vec2};
 
 use dxgi::launcher_cfg::{
-    AaMethod, COLLABO_OPTIONS, EXPANSION_OPTIONS, GraphicsConfig, LauncherPaths,
-    SPECIAL_STORY_OPTIONS, WindowMode, auto_install_adjacent_dxgi, detect_radmin_or_lan_ip,
-    download_official_runtime, is_valid_game_root, launch_game, open_firewall_ports,
-    pick_folder_dialog, save_all_configs, set_multiplayer_preset,
+    APP_VERSION, AaMethod, COLLABO_OPTIONS, EXPANSION_OPTIONS, GraphicsConfig, LauncherPaths,
+    ReleaseInfo, SPECIAL_STORY_OPTIONS, WindowMode, apply_github_update,
+    auto_install_adjacent_dxgi, check_github_update, cleanup_old_update_binary,
+    detect_radmin_or_lan_ip, download_official_runtime, is_valid_game_root, launch_game,
+    open_firewall_ports, pick_folder_dialog, save_all_configs, set_multiplayer_preset,
 };
 #[cfg(not(windows))]
 use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
@@ -61,12 +62,17 @@ struct IdacLauncherApp {
     preview_focus: EventPreviewFocus,
     textures: HashMap<String, Option<TextureHandle>>,
     runtime_dl_rx: Option<Receiver<Result<PathBuf, String>>>,
+    update_check_rx: Option<Receiver<Result<ReleaseInfo, String>>>,
+    update_apply_rx: Option<Receiver<Result<(), String>>>,
+    available_update: Option<ReleaseInfo>,
+    update_checked_latest: bool,
     status_msg: String,
     status_is_err: bool,
 }
 
 impl IdacLauncherApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cleanup_old_update_binary();
         apply_minimal_theme(&cc.egui_ctx);
 
         let default_gfx = GraphicsConfig::default();
@@ -107,8 +113,76 @@ impl IdacLauncherApp {
             preview_focus: EventPreviewFocus::Expansion,
             textures: HashMap::new(),
             runtime_dl_rx: None,
+            update_check_rx: None,
+            update_apply_rx: None,
+            available_update: None,
+            update_checked_latest: false,
             status_msg: String::new(),
             status_is_err: false,
+        }
+    }
+
+    fn start_update_check(&mut self) {
+        if self.update_check_rx.is_some() || self.update_apply_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.update_check_rx = Some(rx);
+        self.set_ok("Checking GitHub for updates...");
+        thread::spawn(move || {
+            let _ = tx.send(check_github_update());
+        });
+    }
+
+    fn start_update_apply(&mut self) {
+        if self.update_apply_rx.is_some() {
+            return;
+        }
+        let Some(info) = self.available_update.clone() else {
+            return;
+        };
+        let paths = self.paths.clone();
+        let (tx, rx) = mpsc::channel();
+        self.update_apply_rx = Some(rx);
+        self.set_ok(format!("Downloading {}...", info.tag));
+        thread::spawn(move || {
+            let _ = tx.send(apply_github_update(&info, &paths));
+        });
+    }
+
+    fn poll_update(&mut self) {
+        let checked = self
+            .update_check_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
+        if let Some(res) = checked {
+            self.update_check_rx = None;
+            match res {
+                Ok(info) => {
+                    if info.is_newer {
+                        self.set_ok(format!("Update available: {}", info.tag));
+                        self.available_update = Some(info);
+                        self.update_checked_latest = false;
+                    } else {
+                        self.available_update = None;
+                        self.update_checked_latest = true;
+                        self.set_ok(format!("Up to date ({APP_VERSION})"));
+                    }
+                }
+                Err(e) => self.set_err(format!("Update check failed: {e}")),
+            }
+        }
+
+        let applied = self
+            .update_apply_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
+        if let Some(res) = applied {
+            self.update_apply_rx = None;
+            match res {
+                Ok(()) => std::process::exit(0),
+                Err(e) => self.set_err(format!("Update failed: {e}")),
+            }
         }
     }
 
@@ -376,7 +450,11 @@ fn open_path(path: &Path) {
 impl eframe::App for IdacLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_runtime_download();
-        if self.runtime_dl_rx.is_some() {
+        self.poll_update();
+        if self.runtime_dl_rx.is_some()
+            || self.update_check_rx.is_some()
+            || self.update_apply_rx.is_some()
+        {
             ctx.request_repaint();
         }
         // === Slim Minimalist Sidebar ===
@@ -442,6 +520,46 @@ impl eframe::App for IdacLauncherApp {
                             .size(11.5)
                             .color(if ready { OK_GREEN } else { WARN_AMBER }),
                     );
+                    ui.add_space(6.0);
+
+                    if self.update_apply_rx.is_some() {
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(RichText::new("Updating...").size(11.5))
+                                .min_size(Vec2::new(ui.available_width(), 26.0)),
+                        );
+                    } else if self.update_check_rx.is_some() {
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(RichText::new("Checking...").size(11.5))
+                                .min_size(Vec2::new(ui.available_width(), 26.0)),
+                        );
+                    } else if let Some(ref info) = self.available_update {
+                        let btn = egui::Button::new(
+                            RichText::new(format!("Update {}", info.tag))
+                                .size(11.5)
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(ACCENT)
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::new(ui.available_width(), 26.0));
+                        if ui.add(btn).clicked() {
+                            self.start_update_apply();
+                        }
+                    } else {
+                        let lbl = if self.update_checked_latest {
+                            format!("Up to date ({APP_VERSION})")
+                        } else {
+                            format!("Check Update · {APP_VERSION}")
+                        };
+                        let btn = egui::Button::new(RichText::new(lbl).size(11.0).color(TEXT_LO))
+                            .rounding(Rounding::same(6.0))
+                            .min_size(Vec2::new(ui.available_width(), 26.0));
+                        if ui.add(btn).clicked() {
+                            self.start_update_check();
+                        }
+                    }
                 });
             });
 

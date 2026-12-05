@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::events::{
-    EventStore, build_boot_expansion_mode_data, build_boot_round_event,
+    EventStore, build_boot_expansion_mode_data, build_boot_gacha_data, build_boot_round_event,
     build_boot_special_mode_data, build_boot_stamp_info, build_boot_timetrial_event,
 };
 use crate::matching::MatchingHub;
@@ -249,6 +249,11 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
                 "server: served enriched {path} (theory_open=1.00.00, collabo={}, expansion={})",
                 state.cfg.collabo_id, state.cfg.expansion_content_id
             ));
+        } else if (category == "boot" && endpoint == "getgachadata") || endpoint == "getgachadata" {
+            let start_dt: u64 = 1_577_836_800;
+            let end_dt: u64 = 2_147_483_647;
+            resp = build_boot_gacha_data(start_dt, end_dt);
+            log_line(&format!("server: served Season 5 avatar gacha pool for {path}"));
         } else if (category == "user" && endpoint == "getdata") || endpoint == "getdata" {
             let team_store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
             let event_store = state.events.lock().unwrap_or_else(|e| e.into_inner());
@@ -350,16 +355,30 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
     obj.insert("theory_open_version".into(), json!("1.00.00"));
     obj.insert("theory_close_version".into(), json!("9.99.99"));
 
-    // Unlock Season 5 time releases & avatar gachas
+    // Unlock Season 5 time releases & avatar gachas.
+    // Default wal_alls caches timerelease_avatar_gacha_no = 99 with an empty list in
+    // AvatarGachaMasterData.bin, which locks the Avatar Shop. Sending >= 101 forces the game
+    // to call Boot/getGachaData and populate active Standard + Premium Avatar Gachas.
+    let gacha_ver = if cfg.timerelease_avatar_gacha_no == 0 || cfg.timerelease_avatar_gacha_no == 99
+    {
+        101
+    } else {
+        cfg.timerelease_avatar_gacha_no
+    };
     obj.insert(
         "time_release_number".into(),
         json!(cfg.timerelease_no.to_string()),
     );
     obj.insert("timerelease_no".into(), json!(cfg.timerelease_no));
-    obj.insert(
-        "timerelease_avatar_gacha_no".into(),
-        json!(cfg.timerelease_avatar_gacha_no),
-    );
+    obj.insert("timerelease_avatar_gacha_no".into(), json!(gacha_ver));
+    if obj
+        .get("gacha_chara_needs")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        <= 0
+    {
+        obj.insert("gacha_chara_needs".into(), json!(100));
+    }
     obj.insert("collabo_id".into(), json!(cfg.collabo_id));
     obj.insert("driver_debut_end_date".into(), json!(end_dt));
     obj.insert(
@@ -483,6 +502,8 @@ mod tests {
             "http://192.168.158.254/310/initiald-matching/"
         );
         assert_eq!(resp["timerelease_no"], 0);
+        assert_eq!(resp["timerelease_avatar_gacha_no"], 101);
+        assert_eq!(resp["gacha_chara_needs"], 100);
         assert_eq!(resp["collabo_id"], 12);
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
         assert_eq!(resp["stamp_info"][0]["sheet_set"][0]["sheet_no"], 1);
@@ -568,6 +589,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(resp["timerelease_no"], 0);
+        assert_eq!(resp["timerelease_avatar_gacha_no"], 101);
+        assert_eq!(resp["gacha_chara_needs"], 100);
         assert_eq!(resp["collabo_id"], 12);
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
         assert_eq!(resp["round_event"].as_array().unwrap().len(), 1);

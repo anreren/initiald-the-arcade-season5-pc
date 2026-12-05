@@ -26,10 +26,9 @@ idacs5-launcher (Windows .exe / Linux x86_64)
                                          ▼
                                      dxgi.dll
   ├─ IndRun.dll memory patches     -> Mid-race anti-tamper fix + SteerBrake = 0%
-  ├─ UE4 ProcessEvent hook         -> Infinite menu timers (2.5s unlock grace)
   ├─ Latency check memory patch    -> Raises 200ms arcade ping cap -> max_ping_ms
   ├─ WS2_32 connect IAT hook       -> Routes 192.168.158.254:80 -> 127.0.0.1:18310
-  ├─ Embedded HTTP server (18310)  -> Events, Collabs, Teams, Online Matchmaking
+  ├─ Embedded HTTP server (18310)  -> Events, Collabs, Avatar Gacha, Teams, Matchmaking
   └─ Embedded UDP servers          -> Echo 1/2 (18312/18313) + P2P/Relay (18311)
 ```
 
@@ -54,6 +53,7 @@ Minimalist native Rust (`egui`) interface with zero external runtime dependencie
 - **Events (with Live Attract Screen):**
   - Select any of the **15 Season 5 Collabo events**, **Expansion Modes** (`Kaiji`, `Touhou / Taiken`, `Both`), and **Special Modes** (`Story_02`–`Story_07`), plus toggles for Play Stamp, Battle Gift, Round Event, Time Trial, League Rewards, Sandbox Tickets, Auto-Card, and Timewarp.
   - Displays the official **16:9 Attract Screen & Rewards** extracted from the game's `.pak` right alongside your selection.
+- **Built-In GitHub Self-Update:** One-click **Check Update** / **Update** button in the sidebar that downloads the latest `idacs5-launcher` and `dxgi.dll` directly from GitHub Releases and restarts automatically (Windows & Linux).
 - **Proton / Wine *(Linux builds only)*:**
   - Auto-detects **Steam Proton** (native & Flatpak, plus extra libraries in `libraryfolders.vdf` including Steam Deck SD cards), **GE-Proton (`compatibilitytools.d`)**, **Lutris**, **Heroic**, **Bottles**, and **System Wine**.
   - Supports adding custom Proton/Wine directories or executable paths, custom `WINEPREFIX` / compatdata, automatic `WINEDLLOVERRIDES="dxgi=n,b"`, and toggles for **Esync**, **Fsync**, and **Gamescope**.
@@ -64,7 +64,7 @@ Minimalist native Rust (`egui`) interface with zero external runtime dependencie
 
 - **Mid-race anti-tamper fix:** Neutralizes arcade environment checks that degrade steering/grip mid-race.
 - **Fair, locked PC physics (`SteerBrake = 0%`):** Eliminates artificial steering-induced speed loss while keeping Turn Authority and Drift/Corner Grip at 100% — hardcoded with no sliders so multiplayer stays fair.
-- **Infinite Menu Timers:** Freezes countdown timers after a 2.5-second grace period so menus never time out while still letting input-unlock animations complete.
+- **Unlocked Avatar Shop / Avatar Gacha:** Serves `Boot/getGachaData` with active Standard & Premium Season 5 Avatar Gacha banners (100 verified Season 5 avatar parts) so the Factory Avatar Shop unlocks cleanly.
 - **Embedded Offline & Matchmaking Server:** Unlocks **Theory of the Street (PvE)**, **Time Attack Event**, **Play Stamp**, **Round Event**, **Battle Gift**, **League Rewards**, **persistent local Teams** (`teams.json`), **Online PvP Matchmaking** (`initiald-matching/regist` & `status`), and **UDP Relay / Echo responders** (so NAT check always reports `GOOD`).
 
 ---
