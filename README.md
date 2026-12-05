@@ -10,7 +10,7 @@ All patches run cleanly in memory or via additive, non-destructive override file
 
 ### Phase 1 — Native Physics & Stability (`dxgi.dll` proxy)
 - **Non-destructive `IndRun.dll` memory patches:**
-  - **Mid-race anti-tamper fix (Issue #23):** neutralizes mid-race steering/grip penalties (`+0x0e8a1`, `+0x1c54c`, `+0x2876f`).
+  - **Mid-race anti-tamper fix:** neutralizes mid-race steering/grip penalties (`+0x0e8a1`, `+0x1c54c`, `+0x2876f`).
   - **Locked PC Physics (`SteerBrake = 0%`):** removes artificial steering-induced speed loss (`+0x27345`) while keeping Turn Authority and Drift/Corner Grip at 100% — hardcoded with no sliders to keep multiplayer fair.
 - **Infinite Menu Countdown Timers:** hooks `UObject::ProcessEvent` to freeze `BP_CountDownTimer_C::ReceiveTick` after a 2.5s grace period so menus never time out while still allowing input-unlock animations (such as Reward List `START Next`) to complete.
 
