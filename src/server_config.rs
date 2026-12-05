@@ -400,9 +400,27 @@ static SERVER_CFG_PATH: OnceLock<PathBuf> = OnceLock::new();
 pub fn config_path() -> &'static Path {
     SERVER_CFG_PATH
         .get_or_init(|| {
+            #[cfg(windows)]
             if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-                let dir = PathBuf::from(local_app_data).join("rea-initiald");
-                if dir.exists() {
+                let dir = PathBuf::from(local_app_data).join("idacs5");
+                let _ = fs::create_dir_all(&dir);
+                return dir.join("idac-server.toml");
+            }
+            #[cfg(not(windows))]
+            {
+                let base = std::env::var("XDG_DATA_HOME")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var("HOME")
+                            .ok()
+                            .filter(|s| !s.is_empty())
+                            .map(|h| PathBuf::from(h).join(".local/share"))
+                    });
+                if let Some(b) = base {
+                    let dir = b.join("idacs5");
+                    let _ = fs::create_dir_all(&dir);
                     return dir.join("idac-server.toml");
                 }
             }

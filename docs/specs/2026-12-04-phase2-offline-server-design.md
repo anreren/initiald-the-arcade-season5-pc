@@ -28,7 +28,7 @@ Embedded HTTP Server inside dxgi.dll (127.0.0.1:18310)
 ```
 
 ## 3. Configuration (`idac-server.toml`)
-Stored at `%LOCALAPPDATA%\rea-initiald\idac-server.toml` (auto-created on first run, managed via `idacs5-launcher.exe`):
+Stored at `%LOCALAPPDATA%\idacs5\idac-server.toml` (auto-created on first run, managed via `idacs5-launcher.exe`):
 - **Active Offline Events:** Play Stamp / Collab Rally, Battle Gift, Round Event, Time Trial Event, League Rewards.
 - **Collabo & Expansion Selector:** 15 Season 5 `EEventCollaboType` collabs, Kaiji (`03_SOZO`), Touhou / Taiken (`04_TAIKEN`), and Special Mode options.
 - **Persistent Local Teams (`Y:\idac\teams.json`):** create/update/leave teams with persisted name, sticker, and points.

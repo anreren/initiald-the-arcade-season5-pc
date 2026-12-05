@@ -130,7 +130,7 @@ impl Default for GraphicsConfig {
             (
                 format!("{home}/InitialDLauncher"),
                 format!("{home}/IDACS5"),
-                format!("{home}/.local/share/rea-initiald/wine-prefix/initiald"),
+                format!("{home}/.local/share/idacs5/wine-prefix/initiald"),
             )
         };
 
@@ -618,12 +618,15 @@ pub struct LauncherPaths {
 impl LauncherPaths {
     pub fn discover(gfx: &GraphicsConfig) -> Self {
         #[cfg(windows)]
-        let app_dir = {
+        let (app_dir, wal_base) = {
             let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-            PathBuf::from(local).join("rea-initiald")
+            (
+                PathBuf::from(&local).join("idacs5"),
+                PathBuf::from(&local).join("rea-initiald"),
+            )
         };
         #[cfg(not(windows))]
-        let app_dir = {
+        let (app_dir, wal_base) = {
             let base = std::env::var("XDG_DATA_HOME")
                 .ok()
                 .filter(|s| !s.is_empty())
@@ -632,15 +635,15 @@ impl LauncherPaths {
                     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
                     PathBuf::from(home).join(".local/share")
                 });
-            base.join("rea-initiald")
+            (base.join("idacs5"), base.join("rea-initiald"))
         };
 
-        let wal_root = app_dir.join("wal");
+        let wal_root = wal_base.join("wal");
         let run_dir = wal_root
             .join("run")
             .join("alls")
             .join("initial-d-the-arcade-season-5");
-        let runtime_dir = app_dir.join("runtimes").join("ta5");
+        let runtime_dir = wal_base.join("runtimes").join("ta5");
         let ue4_config_dir = run_dir
             .join("App/DAC/WindowsNoEditor/GameProject/Saved/Config/WindowsNoEditor");
 
@@ -670,7 +673,7 @@ impl LauncherPaths {
             arcade_launcher_exe: PathBuf::from(&gfx.launcher_root).join(wal_bin),
             idacs5_log: app_dir.join("idacs5-pc.log"),
             game_log: run_dir.join("App/DAC/WindowsNoEditor/GameProject/Saved/Logs/GameProject.log"),
-            saves_dir: app_dir.join("saves"),
+            saves_dir: wal_base.join("saves"),
             event_art_dir: app_dir.join("event-art"),
             ue4_config_dir,
             runtime_dir,

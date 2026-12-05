@@ -68,8 +68,8 @@ if ($Mode -eq "client" -and [string]::IsNullOrWhiteSpace($HostIp)) {
     throw "In 'client' mode, specify -HostIp <Host Radmin VPN or LAN IP> (e.g. -HostIp 26.12.34.56)."
 }
 
-# 1. Update %LOCALAPPDATA%\rea-initiald\idac-server.toml
-$cfgDir = Join-Path $env:LOCALAPPDATA "rea-initiald"
+# 1. Update %LOCALAPPDATA%\idacs5\idac-server.toml
+$cfgDir = Join-Path $env:LOCALAPPDATA "idacs5"
 New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
 $tomlPath = Join-Path $cfgDir "idac-server.toml"
 

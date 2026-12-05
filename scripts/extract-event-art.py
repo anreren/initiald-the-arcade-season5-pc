@@ -2,8 +2,8 @@
 """
 Extracts official event, collab, and expansion attract/reward banner textures
 from Initial D THE ARCADE Season 5's unencrypted `GameProject-WindowsNoEditor.pak`
-into `%LOCALAPPDATA%\\rea-initiald\\event-art\\` (Windows) or
-`~/.local/share/rea-initiald/event-art/` (Linux) for display in `idacs5-launcher`.
+into `%LOCALAPPDATA%\\idacs5\\event-art\\` (Windows) or
+`~/.local/share/idacs5/event-art/` (Linux) for display in `idacs5-launcher`.
 """
 
 import os
@@ -26,7 +26,7 @@ def default_out_dir() -> pathlib.Path:
     else:
         xdg = os.environ.get("XDG_DATA_HOME", "").strip()
         base = pathlib.Path(xdg) if xdg else pathlib.Path.home() / ".local/share"
-    return base / "rea-initiald" / "event-art"
+    return base / "idacs5" / "event-art"
 
 
 def read_fstring(buf: bytes, off: int):

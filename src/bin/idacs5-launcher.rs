@@ -991,7 +991,7 @@ impl IdacLauncherApp {
                 ui.label("Prefix");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.gfx.wine_prefix)
-                        .hint_text("~/.local/share/rea-initiald/wine-prefix/initiald")
+                        .hint_text("~/.local/share/idacs5/wine-prefix/initiald")
                         .desired_width(420.0),
                 );
                 ui.end_row();
