@@ -613,6 +613,8 @@ pub struct LauncherPaths {
     pub game_log: PathBuf,
     pub saves_dir: PathBuf,
     pub event_art_dir: PathBuf,
+    pub game_exe: PathBuf,
+    pub game_pak: PathBuf,
 }
 
 impl LauncherPaths {
@@ -675,6 +677,10 @@ impl LauncherPaths {
             game_log: run_dir.join("App/DAC/WindowsNoEditor/GameProject/Saved/Logs/GameProject.log"),
             saves_dir: app_dir.clone(),
             event_art_dir: app_dir.join("event-art"),
+            game_exe: PathBuf::from(&gfx.game_root)
+                .join("App/DAC/WindowsNoEditor/GameProject/Binaries/Win64/GameProject-Win64-Shipping.exe"),
+            game_pak: PathBuf::from(&gfx.game_root)
+                .join("App/DAC/WindowsNoEditor/GameProject/Content/Paks/GameProject-WindowsNoEditor.pak"),
             ue4_config_dir,
             runtime_dir,
             wal_root,
@@ -729,6 +735,68 @@ pub fn save_all_configs(
     Ok(())
 }
 
+/// Checks whether `game_root` looks like a valid Initial D THE ARCADE Season 5 dump
+/// (contains `App/` alongside `system_config.json` or `GameProject-Win64-Shipping.exe`).
+pub fn is_valid_game_root(game_root: &str) -> bool {
+    let root = Path::new(game_root.trim());
+    if !root.is_dir() {
+        return false;
+    }
+    let has_exe = root
+        .join("App/DAC/WindowsNoEditor/GameProject/Binaries/Win64/GameProject-Win64-Shipping.exe")
+        .is_file();
+    let has_layout = root.join("App").is_dir() && root.join("system_config.json").is_file();
+    has_exe || has_layout
+}
+
+/// Opens a native OS folder picker dialog without requiring extra GUI crates.
+pub fn pick_folder_dialog(initial_dir: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let escaped = initial_dir.replace('\'', "''");
+        let ps = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+             $d.Description = 'Select Initial D THE ARCADE Season 5 Game Folder (e.g. E:\\IDACS5)'; \
+             $d.UseDescriptionForTitle = $true; \
+             if (Test-Path '{escaped}') {{ $d.SelectedPath = '{escaped}'; }} \
+             if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}"
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", &ps])
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if s.is_empty() { None } else { Some(s) }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(out) = Command::new("zenity")
+            .args(["--file-selection", "--directory", "--title=Select IDACS5 Game Folder"])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+        if let Ok(out) = Command::new("kdialog")
+            .args(["--getexistingdirectory", initial_dir])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+        None
+    }
+}
+
 /// Launches Initial D THE ARCADE Season 5.
 /// - On Windows: invokes `initiald-launcher.exe --play ta5 --render <WxH>` for full SDL2 input.
 /// - On Linux: configures `WINEDLLOVERRIDES="dxgi=n,b"`, Esync/Fsync, selected Proton/Wine runner,
@@ -739,8 +807,11 @@ pub fn launch_game(gfx: &GraphicsConfig, paths: &LauncherPaths) -> Result<(), St
     {
         if paths.initiald_launcher_exe.exists() {
             let render = format!("{}x{}", gfx.width, gfx.height);
-            Command::new(&paths.initiald_launcher_exe)
-                .arg("--play")
+            let mut cmd = Command::new(&paths.initiald_launcher_exe);
+            if is_valid_game_root(&gfx.game_root) {
+                cmd.arg("--library").arg(gfx.game_root.trim());
+            }
+            cmd.arg("--play")
                 .arg("ta5")
                 .arg("--render")
                 .arg(&render)

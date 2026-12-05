@@ -8,8 +8,8 @@ use eframe::egui::{self, Color32, ColorImage, Margin, RichText, Rounding, Stroke
 
 use dxgi::launcher_cfg::{
     AaMethod, COLLABO_OPTIONS, EXPANSION_OPTIONS, GraphicsConfig, LauncherPaths,
-    SPECIAL_STORY_OPTIONS, WindowMode, detect_radmin_or_lan_ip, launch_game, open_firewall_ports,
-    save_all_configs, set_multiplayer_preset,
+    SPECIAL_STORY_OPTIONS, WindowMode, detect_radmin_or_lan_ip, is_valid_game_root, launch_game,
+    open_firewall_ports, pick_folder_dialog, save_all_configs, set_multiplayer_preset,
 };
 #[cfg(not(windows))]
 use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
@@ -527,14 +527,54 @@ impl IdacLauncherApp {
         });
 
         ui.add_space(12.0);
-        egui::CollapsingHeader::new(RichText::new("Paths").size(12.5).color(TEXT_LO)).show(ui, |ui| {
-            egui::Grid::new("paths_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                ui.label("Game");
-                ui.add(egui::TextEdit::singleline(&mut self.gfx.game_root).desired_width(420.0));
-                ui.end_row();
-                ui.label("Launcher");
-                ui.add(egui::TextEdit::singleline(&mut self.gfx.launcher_root).desired_width(420.0));
-                ui.end_row();
+        // Clean Game Folder selector right on the Play tab
+        surface().show(ui, |ui| {
+            let valid = is_valid_game_root(&self.gfx.game_root);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("GAME FOLDER").size(10.0).strong().color(TEXT_LO));
+                ui.label(
+                    RichText::new(if valid { "● Valid" } else { "● App/ not found" })
+                        .size(11.0)
+                        .color(if valid { OK_GREEN } else { WARN_AMBER }),
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.gfx.game_root)
+                        .hint_text(r"E:\IDACS5")
+                        .desired_width(ui.available_width() - 96.0),
+                );
+                if resp.changed() {
+                    self.paths = LauncherPaths::discover(&self.gfx);
+                }
+                if ui.button("Browse...").clicked() {
+                    if let Some(chosen) = pick_folder_dialog(&self.gfx.game_root) {
+                        self.gfx.game_root = chosen;
+                        self.paths = LauncherPaths::discover(&self.gfx);
+                        self.set_ok("Game folder updated");
+                    }
+                }
+            });
+        });
+
+        ui.add_space(8.0);
+        egui::CollapsingHeader::new(RichText::new("Runtime Launcher Path").size(12.0).color(TEXT_LO)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.gfx.launcher_root)
+                        .hint_text(r"E:\InitialDLauncher")
+                        .desired_width(420.0),
+                );
+                if resp.changed() {
+                    self.paths = LauncherPaths::discover(&self.gfx);
+                }
+                if ui.small_button("Browse...").clicked() {
+                    if let Some(chosen) = pick_folder_dialog(&self.gfx.launcher_root) {
+                        self.gfx.launcher_root = chosen;
+                        self.paths = LauncherPaths::discover(&self.gfx);
+                    }
+                }
             });
         });
     }
