@@ -1,0 +1,56 @@
+name: Build & Release (Windows + Linux)
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Linux x86_64 (idacs5-launcher)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux GUI/OpenGL build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev libgl1-mesa-dev
+      - name: Run unit tests (Linux)
+        run: cargo test --lib
+      - name: Build idacs5-launcher (release)
+        run: cargo build --release --bin idacs5-launcher --features launcher
+      - name: Package Linux release binary
+        run: |
+          cp target/release/idacs5-launcher idacs5-launcher-linux-x86_64
+          chmod +x idacs5-launcher-linux-x86_64
+          tar -czf idacs5-pc-linux-x86_64.tar.gz idacs5-launcher-linux-x86_64 README.md scripts/build-collab-pak.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idacs5-launcher-linux-x86_64
+          path: |
+            idacs5-launcher-linux-x86_64
+            idacs5-pc-linux-x86_64.tar.gz
+
+  build-windows:
+    name: Windows x86_64 (dxgi.dll + idacs5-launcher.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run unit tests (Windows)
+        run: cargo test
+      - name: Build dxgi.dll & idacs5-launcher.exe (release)
+        run: |
+          cargo build --release --lib
+          cargo build --release --bin idacs5-launcher --features launcher
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idacs5-windows-x86_64
+          path: |
+            target/release/dxgi.dll
+            target/release/idacs5-launcher.exe

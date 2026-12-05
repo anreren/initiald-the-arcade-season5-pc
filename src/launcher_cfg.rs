@@ -106,10 +106,34 @@ pub struct GraphicsConfig {
     pub skip_maintenance: bool,
     pub launcher_root: String,
     pub game_root: String,
+
+    // Linux Proton / Wine settings
+    pub proton_wine_path: String,
+    pub custom_runners: Vec<String>,
+    pub wine_prefix: String,
+    pub enable_esync: bool,
+    pub enable_fsync: bool,
+    pub enable_gamescope: bool,
 }
 
 impl Default for GraphicsConfig {
     fn default() -> Self {
+        #[cfg(windows)]
+        let (launcher_root, game_root, wine_prefix) = (
+            r"E:\InitialDLauncher".to_owned(),
+            r"E:\IDACS5".to_owned(),
+            String::new(),
+        );
+        #[cfg(not(windows))]
+        let (launcher_root, game_root, wine_prefix) = {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/home/user".into());
+            (
+                format!("{home}/InitialDLauncher"),
+                format!("{home}/IDACS5"),
+                format!("{home}/.local/share/rea-initiald/wine-prefix/initiald"),
+            )
+        };
+
         Self {
             width: 1920,
             height: 1080,
@@ -137,8 +161,14 @@ impl Default for GraphicsConfig {
             lens_flare: 1,
             auto_card: true,
             skip_maintenance: true,
-            launcher_root: r"E:\InitialDLauncher".into(),
-            game_root: r"E:\IDACS5".into(),
+            launcher_root,
+            game_root,
+            proton_wine_path: String::new(),
+            custom_runners: Vec::new(),
+            wine_prefix,
+            enable_esync: true,
+            enable_fsync: true,
+            enable_gamescope: false,
         }
     }
 }
@@ -284,6 +314,19 @@ impl GraphicsConfig {
                 "skip_maintenance" => g.skip_maintenance = val == "true" || val == "1",
                 "launcher_root" => if !val.is_empty() { g.launcher_root = val.to_owned(); },
                 "game_root" => if !val.is_empty() { g.game_root = val.to_owned(); },
+                "proton_wine_path" => g.proton_wine_path = val.to_owned(),
+                "custom_runners" => {
+                    g.custom_runners = val
+                        .split('|')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                }
+                "wine_prefix" => if !val.is_empty() { g.wine_prefix = val.to_owned(); },
+                "enable_esync" => g.enable_esync = val == "true" || val == "1",
+                "enable_fsync" => g.enable_fsync = val == "true" || val == "1",
+                "enable_gamescope" => g.enable_gamescope = val == "true" || val == "1",
                 _ => {}
             }
         }
@@ -320,7 +363,13 @@ impl GraphicsConfig {
              auto_card = {}\n\
              skip_maintenance = {}\n\
              launcher_root = \"{}\"\n\
-             game_root = \"{}\"\n",
+             game_root = \"{}\"\n\
+             proton_wine_path = \"{}\"\n\
+             custom_runners = \"{}\"\n\
+             wine_prefix = \"{}\"\n\
+             enable_esync = {}\n\
+             enable_fsync = {}\n\
+             enable_gamescope = {}\n",
             self.width,
             self.height,
             self.window_mode.as_str(),
@@ -349,6 +398,12 @@ impl GraphicsConfig {
             self.skip_maintenance,
             self.launcher_root.replace('"', ""),
             self.game_root.replace('"', ""),
+            self.proton_wine_path.replace('"', ""),
+            self.custom_runners.join("|").replace('"', ""),
+            self.wine_prefix.replace('"', ""),
+            self.enable_esync,
+            self.enable_fsync,
+            self.enable_gamescope,
         )
     }
 
@@ -561,26 +616,59 @@ pub struct LauncherPaths {
 
 impl LauncherPaths {
     pub fn discover(gfx: &GraphicsConfig) -> Self {
-        let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-        let app_dir = PathBuf::from(&local).join("rea-initiald");
+        #[cfg(windows)]
+        let app_dir = {
+            let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+            PathBuf::from(local).join("rea-initiald")
+        };
+        #[cfg(not(windows))]
+        let app_dir = {
+            let base = std::env::var("XDG_DATA_HOME")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+                    PathBuf::from(home).join(".local/share")
+                });
+            base.join("rea-initiald")
+        };
+
         let wal_root = app_dir.join("wal");
-        let run_dir = wal_root.join(r"run\alls\initial-d-the-arcade-season-5");
-        let runtime_dir = app_dir.join(r"runtimes\ta5");
-        let ue4_config_dir = run_dir.join(r"App\DAC\WindowsNoEditor\GameProject\Saved\Config\WindowsNoEditor");
+        let run_dir = wal_root
+            .join("run")
+            .join("alls")
+            .join("initial-d-the-arcade-season-5");
+        let runtime_dir = app_dir.join("runtimes").join("ta5");
+        let ue4_config_dir = run_dir
+            .join("App/DAC/WindowsNoEditor/GameProject/Saved/Config/WindowsNoEditor");
+
+        let launcher_bin = if cfg!(windows) {
+            "initiald-launcher.exe"
+        } else {
+            "initiald-launcher"
+        };
+        let wal_bin = if cfg!(windows) {
+            "components/wal/arcade-launcher.exe"
+        } else {
+            "components/wal/arcade-launcher"
+        };
 
         Self {
             server_toml: app_dir.join("idac-server.toml"),
             launcher_toml: app_dir.join("idacs5-launcher.toml"),
-            wal_userprofile_yaml: wal_root.join(r"userprofiles\alls\initial-d-the-arcade-season-5.yaml"),
-            dxgi_dll: run_dir.join(r"App\DAC\WindowsNoEditor\GameProject\Binaries\Win64\dxgi.dll"),
-            collab_pak: runtime_dir.join(r"App\DAC\WindowsNoEditor\GameProject\Content\Paks\GameProject-WindowsNoEditor_99_P.pak"),
+            wal_userprofile_yaml: wal_root
+                .join("userprofiles/alls/initial-d-the-arcade-season-5.yaml"),
+            dxgi_dll: run_dir.join("App/DAC/WindowsNoEditor/GameProject/Binaries/Win64/dxgi.dll"),
+            collab_pak: runtime_dir.join(
+                "App/DAC/WindowsNoEditor/GameProject/Content/Paks/GameProject-WindowsNoEditor_99_P.pak",
+            ),
             xelan_ta_ini: PathBuf::from(&gfx.game_root)
-                .join(r"App\DAC\WindowsNoEditor\GameProject\Plugins\XeLan\Content\XeLanConfigTA.ini"),
-            initiald_launcher_exe: PathBuf::from(&gfx.launcher_root).join("initiald-launcher.exe"),
-            arcade_launcher_exe: PathBuf::from(&gfx.launcher_root)
-                .join(r"components\wal\arcade-launcher.exe"),
+                .join("App/DAC/WindowsNoEditor/GameProject/Plugins/XeLan/Content/XeLanConfigTA.ini"),
+            initiald_launcher_exe: PathBuf::from(&gfx.launcher_root).join(launcher_bin),
+            arcade_launcher_exe: PathBuf::from(&gfx.launcher_root).join(wal_bin),
             idacs5_log: app_dir.join("idacs5-pc.log"),
-            game_log: run_dir.join(r"App\DAC\WindowsNoEditor\GameProject\Saved\Logs\GameProject.log"),
+            game_log: run_dir.join("App/DAC/WindowsNoEditor/GameProject/Saved/Logs/GameProject.log"),
             saves_dir: app_dir.join("saves"),
             ue4_config_dir,
             runtime_dir,
@@ -636,60 +724,181 @@ pub fn save_all_configs(
     Ok(())
 }
 
-/// Launches Initial D THE ARCADE Season 5 directly via `initiald-launcher.exe --play ta5`
-/// so SDL2 controller/wheel/keyboard `--input-pipe` works 100% seamlessly while honoring our
-/// saved `userprofiles\alls\initial-d-the-arcade-season-5.yaml`, `GameUserSettings.ini`,
-/// `Engine.ini`, `idac-server.toml`, and `XeLanConfigTA.ini`.
+/// Launches Initial D THE ARCADE Season 5.
+/// - On Windows: invokes `initiald-launcher.exe --play ta5 --render <WxH>` for full SDL2 input.
+/// - On Linux: configures `WINEDLLOVERRIDES="dxgi=n,b"`, Esync/Fsync, selected Proton/Wine runner,
+///   optional Gamescope wrapper, and launches via native Linux `initiald-launcher` or directly via
+///   the chosen Proton / Wine executable.
 pub fn launch_game(gfx: &GraphicsConfig, paths: &LauncherPaths) -> Result<(), String> {
-    if paths.initiald_launcher_exe.exists() {
-        let render = format!("{}x{}", gfx.width, gfx.height);
-        Command::new(&paths.initiald_launcher_exe)
-            .arg("--play")
-            .arg("ta5")
-            .arg("--render")
-            .arg(&render)
+    #[cfg(windows)]
+    {
+        if paths.initiald_launcher_exe.exists() {
+            let render = format!("{}x{}", gfx.width, gfx.height);
+            Command::new(&paths.initiald_launcher_exe)
+                .arg("--play")
+                .arg("ta5")
+                .arg("--render")
+                .arg(&render)
+                .spawn()
+                .map_err(|e| format!("Failed to launch game via initiald-launcher.exe: {e}"))?;
+            return Ok(());
+        }
+        if !paths.arcade_launcher_exe.exists() {
+            return Err(format!(
+                "initiald-launcher.exe / arcade-launcher.exe not found at {}",
+                paths.initiald_launcher_exe.display()
+            ));
+        }
+        if !paths.runtime_dir.exists() {
+            return Err(format!(
+                "Runtime directory not found at {}",
+                paths.runtime_dir.display()
+            ));
+        }
+        Command::new(&paths.arcade_launcher_exe)
+            .arg("run")
+            .arg(&paths.runtime_dir)
+            .arg("--root")
+            .arg(&paths.wal_root)
+            .arg("--profile")
+            .arg(&paths.wal_userprofile_yaml)
             .spawn()
-            .map_err(|e| format!("Failed to launch game via initiald-launcher.exe: {e}"))?;
-        return Ok(());
+            .map_err(|e| format!("Failed to launch game: {e}"))?;
+        Ok(())
     }
-    if !paths.arcade_launcher_exe.exists() {
-        return Err(format!(
-            "initiald-launcher.exe / arcade-launcher.exe not found at {}",
-            paths.initiald_launcher_exe.display()
-        ));
+
+    #[cfg(not(windows))]
+    {
+        use crate::proton::{RunnerKind, detect_runners, detect_steam_root, resolve_custom_runner};
+
+        let runner = if !gfx.proton_wine_path.trim().is_empty() {
+            resolve_custom_runner(&gfx.proton_wine_path)?
+        } else {
+            detect_runners(&gfx.custom_runners)
+                .into_iter()
+                .next()
+                .ok_or_else(|| {
+                    "No Proton or Wine installation detected. Open the 'Proton / Wine' tab to add a custom path.".to_owned()
+                })?
+        };
+
+        let prefix = if gfx.wine_prefix.trim().is_empty() {
+            paths.app_dir.join("wine-prefix/initiald")
+        } else {
+            PathBuf::from(&gfx.wine_prefix)
+        };
+        let _ = fs::create_dir_all(&prefix);
+
+        let mut env_pairs: Vec<(&str, String)> = vec![
+            ("WINEDLLOVERRIDES", "dxgi=n,b".into()),
+            ("WINEESYNC", if gfx.enable_esync { "1" } else { "0" }.into()),
+            ("WINEFSYNC", if gfx.enable_fsync { "1" } else { "0" }.into()),
+            ("PROTON_NO_ESYNC", if gfx.enable_esync { "0" } else { "1" }.into()),
+            ("PROTON_NO_FSYNC", if gfx.enable_fsync { "0" } else { "1" }.into()),
+        ];
+
+        match runner.kind {
+            RunnerKind::Proton => {
+                env_pairs.push(("STEAM_COMPAT_DATA_PATH", prefix.to_string_lossy().into_owned()));
+                env_pairs.push(("STEAM_COMPAT_CLIENT_INSTALL_PATH", detect_steam_root()));
+                env_pairs.push(("PROTON_PATH", runner.path.clone()));
+            }
+            RunnerKind::Wine => {
+                env_pairs.push(("WINEPREFIX", prefix.to_string_lossy().into_owned()));
+                env_pairs.push(("WAL_WINE", runner.path.clone()));
+                env_pairs.push(("WINE", runner.path.clone()));
+            }
+        }
+
+        // Prefer native Linux `initiald-launcher` if present (handles WAL + SDL2 controller input).
+        let (prog, args): (String, Vec<String>) = if paths.initiald_launcher_exe.exists() {
+            (
+                paths.initiald_launcher_exe.to_string_lossy().into_owned(),
+                vec![
+                    "--play".into(),
+                    "ta5".into(),
+                    "--render".into(),
+                    format!("{}x{}", gfx.width, gfx.height),
+                ],
+            )
+        } else {
+            // Direct Proton/Wine fallback to GameProject-Win64-Shipping.exe
+            let game_exe = PathBuf::from(&gfx.game_root)
+                .join("App/DAC/WindowsNoEditor/GameProject/Binaries/Win64/GameProject-Win64-Shipping.exe");
+            let win_exe = if paths.dxgi_dll.parent().map(|d| d.join("GameProject-Win64-Shipping.exe")).filter(|p| p.exists()).is_some() {
+                paths.dxgi_dll.parent().unwrap().join("GameProject-Win64-Shipping.exe")
+            } else if game_exe.exists() {
+                game_exe
+            } else {
+                return Err(format!(
+                    "Neither initiald-launcher nor GameProject-Win64-Shipping.exe found. Check Game Directories in Home tab."
+                ));
+            };
+            let mut a = Vec::new();
+            if runner.kind == RunnerKind::Proton {
+                a.push("run".into());
+            }
+            a.push(win_exe.to_string_lossy().into_owned());
+            a.push("launch=Cabinet".into());
+            a.push("-Master".into());
+            a.push(format!("-culture={}", gfx.culture));
+            a.push(format!("-ResX={}", gfx.width));
+            a.push(format!("-ResY={}", gfx.height));
+            a.push("-NotInstalled".into());
+            (runner.path.clone(), a)
+        };
+
+        let mut cmd = if gfx.enable_gamescope {
+            let mut c = Command::new("gamescope");
+            c.args([
+                "-W",
+                &gfx.width.to_string(),
+                "-H",
+                &gfx.height.to_string(),
+                "-f",
+                "--",
+                &prog,
+            ]);
+            c.args(&args);
+            c
+        } else {
+            let mut c = Command::new(&prog);
+            c.args(&args);
+            c
+        };
+
+        for (k, v) in env_pairs {
+            cmd.env(k, v);
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Failed to launch via {} ({}): {e}", runner.name, prog))?;
+        Ok(())
     }
-    if !paths.runtime_dir.exists() {
-        return Err(format!(
-            "Runtime directory not found at {}",
-            paths.runtime_dir.display()
-        ));
-    }
-    Command::new(&paths.arcade_launcher_exe)
-        .arg("run")
-        .arg(&paths.runtime_dir)
-        .arg("--root")
-        .arg(&paths.wal_root)
-        .arg("--profile")
-        .arg(&paths.wal_userprofile_yaml)
-        .spawn()
-        .map_err(|e| format!("Failed to launch game: {e}"))?;
-    Ok(())
 }
 
-/// Triggers an elevated PowerShell UAC prompt to open TCP 18310 and UDP 18311, 32410, 32411, 32420.
-pub fn open_firewall_ports(matching_port: u16, relay_port: u16) -> Result<(), String> {
-    let ps_cmd = format!(
-        "New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer TCP' -Direction Inbound -Protocol TCP -LocalPort {matching_port} -Action Allow -ErrorAction SilentlyContinue; \
-         New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer UDP' -Direction Inbound -Protocol UDP -LocalPort {relay_port},32410,32411,32420 -Action Allow -ErrorAction SilentlyContinue"
-    );
-    let wrapper = format!(
-        "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command \"{ps_cmd}\"'"
-    );
-    Command::new("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &wrapper])
-        .spawn()
-        .map_err(|e| format!("Failed to open Firewall UAC prompt: {e}"))?;
-    Ok(())
+/// Opens multiplayer firewall ports (Windows UAC PowerShell; Linux returns instructions).
+pub fn open_firewall_ports(matching_port: u16, relay_port: u16) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let ps_cmd = format!(
+            "New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer TCP' -Direction Inbound -Protocol TCP -LocalPort {matching_port} -Action Allow -ErrorAction SilentlyContinue; \
+             New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer UDP' -Direction Inbound -Protocol UDP -LocalPort {relay_port},32410,32411,32420 -Action Allow -ErrorAction SilentlyContinue"
+        );
+        let wrapper = format!(
+            "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command \"{ps_cmd}\"'"
+        );
+        Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &wrapper])
+            .spawn()
+            .map_err(|e| format!("Failed to open Firewall UAC prompt: {e}"))?;
+        Ok("Firewall UAC prompt launched (accept to allow multiplayer ports).".into())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(format!(
+            "Linux Firewall: run `sudo ufw allow {matching_port}/tcp && sudo ufw allow {relay_port},32410,32411,32420/udp`"
+        ))
+    }
 }
 
 /// Lists detected IPv4 addresses (Radmin `26.x.x.x` prioritized first).

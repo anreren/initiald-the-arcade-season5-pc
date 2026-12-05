@@ -1,3 +1,5 @@
 /target
 *.log
 /idacs5-launcher.exe
+/idacs5-launcher-linux-x86_64
+/idacs5-pc-linux-x86_64.tar.gz

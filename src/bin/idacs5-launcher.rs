@@ -10,6 +10,7 @@ use dxgi::launcher_cfg::{
     SPECIAL_STORY_OPTIONS, WindowMode, detect_radmin_or_lan_ip, launch_game, open_firewall_ports,
     save_all_configs, set_multiplayer_preset,
 };
+use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
 use dxgi::server_config::{MultiplayerMode, ServerConfig};
 
 // === Touge Dark Carbon Palette ===
@@ -31,6 +32,7 @@ enum Tab {
     Graphics,
     Multiplayer,
     Events,
+    ProtonWine,
 }
 
 struct IdacLauncherApp {
@@ -39,6 +41,8 @@ struct IdacLauncherApp {
     srv: ServerConfig,
     paths: LauncherPaths,
     detected_ip: String,
+    runners: Vec<RunnerEntry>,
+    custom_runner_input: String,
     status_msg: String,
     status_is_err: bool,
 }
@@ -49,10 +53,16 @@ impl IdacLauncherApp {
 
         let default_gfx = GraphicsConfig::default();
         let initial_paths = LauncherPaths::discover(&default_gfx);
-        let gfx = GraphicsConfig::load_or_default(&initial_paths.launcher_toml);
+        let mut gfx = GraphicsConfig::load_or_default(&initial_paths.launcher_toml);
         let paths = LauncherPaths::discover(&gfx);
         let srv = ServerConfig::load_or_create(&paths.server_toml);
         let detected_ip = detect_radmin_or_lan_ip();
+        let runners = detect_runners(&gfx.custom_runners);
+        if gfx.proton_wine_path.is_empty() {
+            if let Some(first) = runners.first() {
+                gfx.proton_wine_path = first.path.clone();
+            }
+        }
 
         Self {
             tab: Tab::Home,
@@ -60,8 +70,19 @@ impl IdacLauncherApp {
             srv,
             paths,
             detected_ip,
+            runners,
+            custom_runner_input: String::new(),
             status_msg: "Ready to race.".into(),
             status_is_err: false,
+        }
+    }
+
+    fn refresh_runners(&mut self) {
+        self.runners = detect_runners(&self.gfx.custom_runners);
+        if self.gfx.proton_wine_path.is_empty() {
+            if let Some(first) = self.runners.first() {
+                self.gfx.proton_wine_path = first.path.clone();
+            }
         }
     }
 
@@ -155,7 +176,10 @@ fn status_pill(ui: &mut egui::Ui, label: &str, ok: bool) {
 }
 
 fn open_in_explorer(path: &Path) {
+    #[cfg(windows)]
     let _ = Command::new("explorer").arg(path).spawn();
+    #[cfg(not(windows))]
+    let _ = Command::new("xdg-open").arg(path).spawn();
 }
 
 impl eframe::App for IdacLauncherApp {
@@ -188,6 +212,7 @@ impl eframe::App for IdacLauncherApp {
                     (Tab::Graphics, "Graphics", "Display, UE4 & Sharpness"),
                     (Tab::Multiplayer, "Multiplayer & Cabinet", "In-Store PvP & Radmin"),
                     (Tab::Events, "Events & Collabs", "Stamp, Kaiji, Touhou"),
+                    (Tab::ProtonWine, "Proton / Wine", "Linux Auto-Detect & Custom"),
                 ] {
                     let active = self.tab == tab;
                     let fill = if active { BG_CARD_ACTIVE } else { Color32::TRANSPARENT };
@@ -304,6 +329,7 @@ impl eframe::App for IdacLauncherApp {
                     Tab::Graphics => self.ui_graphics(ui),
                     Tab::Multiplayer => self.ui_multiplayer(ui, ctx),
                     Tab::Events => self.ui_events(ui),
+                    Tab::ProtonWine => self.ui_proton_wine(ui),
                 });
             });
     }
@@ -871,9 +897,9 @@ impl IdacLauncherApp {
                 });
 
             ui.add_space(10.0);
-            if ui.button("Open Windows Firewall Ports (Admin)").clicked() {
+            if ui.button("Open Firewall Ports").clicked() {
                 match open_firewall_ports(self.srv.matching_port, self.srv.relay_port) {
-                    Ok(()) => self.set_ok("Firewall UAC prompt launched (accept to allow multiplayer ports)."),
+                    Ok(msg) => self.set_ok(msg),
                     Err(e) => self.set_err(e),
                 }
             }
@@ -971,6 +997,163 @@ impl IdacLauncherApp {
                 cols[1].separator();
                 cols[1].checkbox(&mut self.gfx.auto_card, "Auto-Touch Aime Card on Start");
                 cols[1].checkbox(&mut self.gfx.skip_maintenance, "Skip Maintenance Hours (Timewarp)");
+            });
+        });
+    }
+
+    fn ui_proton_wine(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Proton / Wine Runtime (Linux)").size(20.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Rescan Proton / Wine").clicked() {
+                    self.refresh_runners();
+                    self.set_ok(format!("Found {} Proton/Wine runner(s).", self.runners.len()));
+                }
+            });
+        });
+        ui.label(
+            RichText::new("Auto-detects Steam Proton, GE-Proton (compatibilitytools.d), Lutris, Heroic, Bottles, and System Wine. You can also add any custom Proton/Wine path below.")
+                .size(12.5)
+                .color(TEXT_MUTED),
+        );
+        ui.add_space(12.0);
+
+        // Detected Runners Card
+        card_frame().show(ui, |ui| {
+            section_title(
+                ui,
+                "Active Proton / Wine Runner",
+                "WINEDLLOVERRIDES=\"dxgi=n,b\" is injected automatically so dxgi.dll loads cleanly.",
+            );
+
+            if self.runners.is_empty() {
+                ui.label(
+                    RichText::new("No Proton or Wine installations auto-detected on this system. Add a custom runner below.")
+                        .size(12.5)
+                        .color(ACCENT_AMBER),
+                );
+            } else {
+                let selected_label = self
+                    .runners
+                    .iter()
+                    .find(|r| r.path == self.gfx.proton_wine_path)
+                    .map(RunnerEntry::display_label)
+                    .unwrap_or_else(|| {
+                        if self.gfx.proton_wine_path.is_empty() {
+                            "Auto (first detected)".to_owned()
+                        } else {
+                            self.gfx.proton_wine_path.clone()
+                        }
+                    });
+
+                egui::ComboBox::from_id_salt("proton_wine_cb")
+                    .width(520.0)
+                    .selected_text(selected_label)
+                    .show_ui(ui, |ui| {
+                        for r in &self.runners {
+                            ui.selectable_value(
+                                &mut self.gfx.proton_wine_path,
+                                r.path.clone(),
+                                r.display_label(),
+                            );
+                        }
+                    });
+
+                ui.add_space(6.0);
+                if !self.gfx.proton_wine_path.is_empty() {
+                    ui.label(
+                        RichText::new(format!("Selected binary: {}", self.gfx.proton_wine_path))
+                            .size(11.5)
+                            .color(ACCENT_CYAN),
+                    );
+                }
+            }
+        });
+
+        ui.add_space(12.0);
+
+        // Add Custom Proton / Wine Card
+        card_frame().show(ui, |ui| {
+            section_title(
+                ui,
+                "Add Custom Proton / Wine",
+                "Paste a Proton/Wine folder (e.g. ~/GE-Proton9-20) or direct executable path (e.g. /opt/wine-staging/bin/wine).",
+            );
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.custom_runner_input)
+                        .hint_text("/home/user/GE-Proton9-20  or  /usr/bin/wine")
+                        .desired_width(480.0),
+                );
+                if ui.button("Add Runner").clicked() {
+                    let raw = self.custom_runner_input.trim().to_owned();
+                    match resolve_custom_runner(&raw) {
+                        Ok(entry) => {
+                            if !self.gfx.custom_runners.iter().any(|p| p == &entry.path) {
+                                self.gfx.custom_runners.push(entry.path.clone());
+                            }
+                            self.gfx.proton_wine_path = entry.path.clone();
+                            self.custom_runner_input.clear();
+                            self.refresh_runners();
+                            self.set_ok(format!("Added custom runner: {}", entry.display_label()));
+                        }
+                        Err(e) => self.set_err(e),
+                    }
+                }
+            });
+
+            if !self.gfx.custom_runners.is_empty() {
+                ui.add_space(10.0);
+                ui.label(RichText::new("Saved Custom Runners:").size(12.0).strong().color(TEXT_MUTED));
+                let mut remove_idx: Option<usize> = None;
+                for (idx, p) in self.gfx.custom_runners.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let is_sel = self.gfx.proton_wine_path == *p;
+                        if ui.selectable_label(is_sel, p).clicked() {
+                            self.gfx.proton_wine_path = p.clone();
+                        }
+                        if ui.small_button("Remove").clicked() {
+                            remove_idx = Some(idx);
+                        }
+                    });
+                }
+                if let Some(idx) = remove_idx {
+                    let removed = self.gfx.custom_runners.remove(idx);
+                    if self.gfx.proton_wine_path == removed {
+                        self.gfx.proton_wine_path.clear();
+                    }
+                    self.refresh_runners();
+                    self.set_ok("Custom runner removed.");
+                }
+            }
+        });
+
+        ui.add_space(12.0);
+
+        // Wine Prefix & Linux Performance Card
+        card_frame().show(ui, |ui| {
+            section_title(
+                ui,
+                "Wine Prefix & Linux Performance",
+                "Used for STEAM_COMPAT_DATA_PATH (Proton) or WINEPREFIX (Wine).",
+            );
+            egui::Grid::new("linux_prefix_grid")
+                .num_columns(2)
+                .spacing([14.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label("Wine Prefix / Compatdata:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gfx.wine_prefix)
+                            .hint_text("~/.local/share/rea-initiald/wine-prefix/initiald")
+                            .desired_width(440.0),
+                    );
+                    ui.end_row();
+                });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.gfx.enable_esync, "Enable Esync");
+                ui.checkbox(&mut self.gfx.enable_fsync, "Enable Fsync");
+                ui.checkbox(&mut self.gfx.enable_gamescope, "Wrap with Gamescope");
             });
         });
     }
