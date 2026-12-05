@@ -238,12 +238,18 @@ impl IdacLauncherApp {
                     .map(|(_, s)| *s)
                     .unwrap_or("Collabo Event");
                 let file = match self.srv.collabo_id {
+                    0 => "collabo_0.png",
+                    1 => "collabo_1.png",
                     2 => "collabo_2.png",
+                    3 => "collabo_3.png",
                     4 => "collabo_4.png",
+                    5 => "collabo_5.png",
                     6 => "collabo_6.png",
                     7 => "collabo_7.png",
                     8 => "collabo_8.png",
                     9 => "collabo_9.png",
+                    10 => "collabo_10.png",
+                    11 => "collabo_11.png",
                     12 => "collabo_12.png",
                     13 => "collabo_13.png",
                     _ => "collabo_default.png",

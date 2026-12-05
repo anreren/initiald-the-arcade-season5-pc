@@ -184,8 +184,24 @@ ASSET_MAP = {
     "special_5.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_DIVA_mode_back", None),
     "special_6.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_HV_mode_back", None),
     "special_7.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_Toho03_mode_back", None),
+    "collabo_0.png": (
+        "GameProject/Content/IND/UI/Boot/Title/Texture/T_TitleLogo",
+        "GameProject/Content/IND/UI/Boot/Title/Texture/T_Title_TitleBack",
+    ),
+    "collabo_1.png": (
+        "GameProject/Content/IND/UI/Reward/Texture/Wangan/T_Reward_WanganLogo",
+        "GameProject/Content/IND/UI/Boot/Title/Texture/T_Title_TitleBack",
+    ),
     "collabo_2.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_Tohou_mode_back", None),
+    "collabo_3.png": (
+        "GameProject/Content/IND/Assets/CAR/Common/Decal/Neon/T_Car_Neon_cheerio_life_01",
+        "GameProject/Content/IND/UI/Boot/Title/Texture/T_Title_TitleBack",
+    ),
     "collabo_4.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_MFG_mode_back", None),
+    "collabo_5.png": (
+        "GameProject/Content/IND/Assets/Menu/StartPA/StartPA09_Garage_D8/Textures/T_20thLogo",
+        "GameProject/Content/IND/UI/Boot/Title/Texture/T_Title_TitleBack",
+    ),
     "collabo_6.png": (
         "GameProject/Content/IND/Expansion/04_TAIKEN/UI/ModeSelect/Textures/T_Expansion_Toho02_ModeRewardImage",
         "GameProject/Content/IND/Expansion/04_TAIKEN/UI/ModeSelect/Textures/T_Expansion_Toho02_mode_back",
@@ -193,6 +209,14 @@ ASSET_MAP = {
     "collabo_7.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_DIVA_mode_back", None),
     "collabo_8.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_HV_mode_back", None),
     "collabo_9.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_Toho03_mode_back", None),
+    "collabo_10.png": (
+        "GameProject/Content/IND/Assets/CAR/Common/Decal/Vinyl/T_Car_Decal_popteamepic_01",
+        "GameProject/Content/IND/UI/Boot/Title/Texture/T_Title_TitleBack",
+    ),
+    "collabo_11.png": (
+        "GameProject/Content/IND/Assets/CAR/Common/Decal/Vinyl/T_Car_Decal_gotoubun_01DX",
+        "GameProject/Content/IND/UI/Boot/Title/Texture/T_Title_TitleBack",
+    ),
     "collabo_12.png": ("GameProject/Content/IND/UI/Select/Mode/BaseWindow/Texture/T_special_MFG_mode_back", None),
     "collabo_13.png": (
         "GameProject/Content/IND/Expansion/03_SOZO/UI/ModeSelect/Textures/T_Expansion_Kaiji_ModeRewardImage",
@@ -230,9 +254,16 @@ def main():
             try:
                 fg = load_asset_image(f, entries, fg_base)
                 if bg_base and (bg_base + ".uexp") in entries:
-                    bg = load_asset_image(f, entries, bg_base).resize((720, 405), Image.Resampling.LANCZOS)
-                    fg_fit = fg.resize((720, 405), Image.Resampling.LANCZOS)
-                    img = Image.alpha_composite(bg.convert("RGBA"), fg_fit.convert("RGBA"))
+                    bg = load_asset_image(f, entries, bg_base).resize((720, 405), Image.Resampling.LANCZOS).convert("RGBA")
+                    # Preserve aspect ratio when compositing logos/decals onto 720x405 canvas
+                    fg_rgba = fg.convert("RGBA")
+                    scale = min(680.0 / max(1, fg_rgba.width), 370.0 / max(1, fg_rgba.height))
+                    nw = max(1, int(fg_rgba.width * scale))
+                    nh = max(1, int(fg_rgba.height * scale))
+                    fg_fit = fg_rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+                    overlay = Image.new("RGBA", (720, 405), (0, 0, 0, 0))
+                    overlay.paste(fg_fit, ((720 - nw) // 2, (405 - nh) // 2), fg_fit)
+                    img = Image.alpha_composite(bg, overlay)
                 else:
                     img = fg
                 img.save(out_dir / out_name, format="PNG", optimize=True)
