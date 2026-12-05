@@ -357,11 +357,10 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
 
     // Unlock Season 5 time releases & avatar gachas.
     // Default wal_alls caches timerelease_avatar_gacha_no = 99 with an empty list in
-    // AvatarGachaMasterData.bin, which locks the Avatar Shop. Sending >= 101 forces the game
-    // to call Boot/getGachaData and populate active Standard + Premium Avatar Gachas.
-    let gacha_ver = if cfg.timerelease_avatar_gacha_no == 0 || cfg.timerelease_avatar_gacha_no == 99
-    {
-        101
+    // AvatarGachaMasterData.bin, which locks the Avatar Shop. Sending >= 102 forces the game
+    // to call Boot/getGachaData and populate verified non-dummy Standard + Premium Avatar Gachas.
+    let gacha_ver = if cfg.timerelease_avatar_gacha_no <= 101 {
+        102
     } else {
         cfg.timerelease_avatar_gacha_no
     };
@@ -502,7 +501,7 @@ mod tests {
             "http://192.168.158.254/310/initiald-matching/"
         );
         assert_eq!(resp["timerelease_no"], 0);
-        assert_eq!(resp["timerelease_avatar_gacha_no"], 101);
+        assert_eq!(resp["timerelease_avatar_gacha_no"], 102);
         assert_eq!(resp["gacha_chara_needs"], 100);
         assert_eq!(resp["collabo_id"], 12);
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);
@@ -589,7 +588,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(resp["timerelease_no"], 0);
-        assert_eq!(resp["timerelease_avatar_gacha_no"], 101);
+        assert_eq!(resp["timerelease_avatar_gacha_no"], 102);
         assert_eq!(resp["gacha_chara_needs"], 100);
         assert_eq!(resp["collabo_id"], 12);
         assert_eq!(resp["stamp_info"][0]["m_stamp_event_id"], 112);

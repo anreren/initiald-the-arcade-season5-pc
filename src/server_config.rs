@@ -44,9 +44,9 @@ port = 18310
 store_name = "IDACS5 PC"
 
 # Time Release: keep timerelease_no at 0 so the game uses all built-in Season 5 courses and cars
-# (timerelease_avatar_gacha_no = 101 unlocks the Factory Avatar Shop / Avatar Gacha)
+# (timerelease_avatar_gacha_no = 102 unlocks the Factory Avatar Shop / Avatar Gacha)
 timerelease_no = 0
-timerelease_avatar_gacha_no = 101
+timerelease_avatar_gacha_no = 102
 
 # Active Offline Events
 enable_stamp_event = true
@@ -162,7 +162,7 @@ impl Default for ServerConfig {
             port: DEFAULT_SERVER_PORT,
             store_name: "IDACS5 PC".into(),
             timerelease_no: 0,
-            timerelease_avatar_gacha_no: 101,
+            timerelease_avatar_gacha_no: 102,
             enable_stamp_event: true,
             enable_battle_gift_event: true,
             enable_round_event: true,
