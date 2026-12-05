@@ -202,7 +202,14 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
         .map(|a| a.ip().to_string())
         .filter(|ip| ip != "0.0.0.0" && ip != "127.0.0.1");
 
-    let response_json = if category == "matching" {
+    let response_json = if path == "/health" || endpoint == "health" {
+        json!({
+            "status": "ok",
+            "mode": state.cfg.multiplayer_mode.as_str(),
+            "host_ip": state.cfg.host_ip,
+            "version": concat!("v", env!("CARGO_PKG_VERSION")),
+        })
+    } else if category == "matching" {
         if state.cfg.multiplayer_mode == MultiplayerMode::Client && !state.cfg.host_ip.is_empty() {
             forward_to_host(
                 &state.cfg.host_ip,
@@ -224,21 +231,39 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
             let mut hub = state.matching.lock().unwrap_or_else(|e| e.into_inner());
             hub.handle_endpoint(&endpoint, user_id, &req_json, local_advertised_ip.as_deref())
         }
-    } else if !is_loopback {
-        // Security: remote Radmin/LAN peers may only access `initiald-matching/*`, never local saves.
-        json!({ "status_code": "1" })
     } else if category == "team" {
-        let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
-        store
-            .handle_endpoint(
-                &endpoint,
-                user_id,
-                "PLAYER",
-                country,
-                &state.cfg.store_name,
-                &req_json,
+        if state.cfg.multiplayer_mode == MultiplayerMode::Client && !state.cfg.host_ip.is_empty() {
+            // Hybrid mode: share Teams on the Host server while keeping saves local
+            forward_to_host(
+                &state.cfg.host_ip,
+                state.cfg.matching_port,
+                &path,
+                &raw_headers,
+                &body,
             )
             .unwrap_or_else(|| json!({ "status_code": "0" }))
+        } else {
+            let store = state.teams.lock().unwrap_or_else(|e| e.into_inner());
+            store
+                .handle_endpoint(
+                    &endpoint,
+                    user_id,
+                    "PLAYER",
+                    country,
+                    &state.cfg.store_name,
+                    &req_json,
+                )
+                .unwrap_or_else(|| json!({ "status_code": "0" }))
+        }
+    } else if !is_loopback {
+        // Hybrid Host: allow remote peers to sync Boot/GetConfigData events, never local saves.
+        if (category == "boot" && endpoint == "getconfigdata") || endpoint == "getconfigdata" {
+            let mut resp = json!({ "status_code": "0" });
+            enrich_config_data(&mut resp, &state.cfg, &version);
+            resp
+        } else {
+            json!({ "status_code": "1" })
+        }
     } else {
         let upstream_port = state.upstream_port.unwrap_or_else(discover_wal_idac_port);
         let mut resp = forward_to_upstream(upstream_port, &path, &raw_headers, &body)
@@ -246,10 +271,49 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
 
         if (category == "boot" && endpoint == "getconfigdata") || endpoint == "getconfigdata" {
             enrich_config_data(&mut resp, &state.cfg, &version);
-            log_line(&format!(
-                "server: served enriched {path} (theory_open=1.00.00, collabo={}, expansion={})",
-                state.cfg.collabo_id, state.cfg.expansion_content_id
-            ));
+            // Hybrid Client: overlay active event settings from Host if reachable, keeping local routing.
+            let mut synced_from_host = false;
+            if state.cfg.multiplayer_mode == MultiplayerMode::Client && !state.cfg.host_ip.is_empty()
+            {
+                if let Some(host_cfg) = forward_to_host(
+                    &state.cfg.host_ip,
+                    state.cfg.matching_port,
+                    &path,
+                    &raw_headers,
+                    &body,
+                ) {
+                    if let (Some(dst), Some(src)) = (resp.as_object_mut(), host_cfg.as_object()) {
+                        for k in [
+                            "collabo_id",
+                            "stamp_info",
+                            "expansion_mode_data",
+                            "timetrial_event_data",
+                            "battle_gift_event_master",
+                            "round_event",
+                            "number_lottery_data",
+                            "league_flag",
+                            "play_stamp_enable",
+                            "play_stamp_bonus_coin",
+                        ] {
+                            if let Some(v) = src.get(k) {
+                                dst.insert(k.into(), v.clone());
+                            }
+                        }
+                        synced_from_host = true;
+                    }
+                }
+            }
+            if synced_from_host {
+                log_line(&format!(
+                    "server: synced Boot/GetConfigData events from Host {}",
+                    state.cfg.host_ip
+                ));
+            } else {
+                log_line(&format!(
+                    "server: served enriched {path} (theory_open=1.00.00, collabo={}, expansion={})",
+                    state.cfg.collabo_id, state.cfg.expansion_content_id
+                ));
+            }
         } else if (category == "boot" && endpoint == "getgachadata") || endpoint == "getgachadata" {
             let start_dt: u64 = 1_577_836_800;
             let end_dt: u64 = 2_147_483_647;

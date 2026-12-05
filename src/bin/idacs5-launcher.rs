@@ -14,7 +14,7 @@ use dxgi::launcher_cfg::{
     auto_install_adjacent_dxgi, check_github_update, cleanup_old_update_binary,
     detect_radmin_or_lan_ip, download_official_runtime, is_valid_game_root, launch_game,
     open_firewall_ports, pad_input_label, pick_folder_dialog, save_all_configs,
-    set_multiplayer_preset,
+    set_multiplayer_preset, test_host_connection,
 };
 #[cfg(not(windows))]
 use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
@@ -1150,12 +1150,22 @@ impl IdacLauncherApp {
             });
 
             ui.add_space(10.0);
-            if ui.small_button("Open Firewall Ports").clicked() {
-                match open_firewall_ports(self.srv.matching_port, self.srv.relay_port) {
-                    Ok(msg) => self.set_ok(msg),
-                    Err(e) => self.set_err(e),
+            ui.horizontal(|ui| {
+                if ui.small_button("Open Firewall Ports").clicked() {
+                    match open_firewall_ports(self.srv.matching_port, self.srv.relay_port) {
+                        Ok(msg) => self.set_ok(msg),
+                        Err(e) => self.set_err(e),
+                    }
                 }
-            }
+                if self.srv.multiplayer_mode == MultiplayerMode::Client
+                    && ui.small_button("Test Connection").clicked()
+                {
+                    match test_host_connection(&self.srv.host_ip, self.srv.matching_port) {
+                        Ok(msg) => self.set_ok(msg),
+                        Err(e) => self.set_err(e),
+                    }
+                }
+            });
         });
     }
 

@@ -1326,6 +1326,41 @@ pub fn apply_github_update(info: &ReleaseInfo, paths: &LauncherPaths) -> Result<
     Ok(())
 }
 
+/// Tests TCP connectivity to a Host's embedded IDACS5 PC server (`GET /health`).
+pub fn test_host_connection(host_ip: &str, port: u16) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    let ip = host_ip.trim();
+    if ip.is_empty() {
+        return Err("Enter Host IP first".into());
+    }
+    let addr: SocketAddr = format!("{ip}:{port}")
+        .parse()
+        .map_err(|_| format!("Invalid Host IP: {ip}"))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|_| format!("Unreachable ({ip}:{port}) — check VPN, Firewall, and Host game running"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let req = format!("GET /health HTTP/1.1\r\nHost: {ip}:{port}\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("Send failed: {e}"))?;
+    let mut buf = Vec::new();
+    let _ = stream.read_to_end(&mut buf);
+    if let Some(split) = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4) {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&buf[split..]) {
+            if v["status"].as_str() == Some("ok") {
+                let ver = v["version"].as_str().unwrap_or("");
+                let mode = v["mode"].as_str().unwrap_or("host");
+                return Ok(format!("Connected to Host {ip}:{port} ({mode} {ver})"));
+            }
+        }
+    }
+    Ok(format!("TCP connected to {ip}:{port}"))
+}
+
 /// If `dxgi.dll` sits next to `idacs5-launcher(.exe)` and is missing from the runtime/game Win64 folder,
 /// copies it into place automatically so users don't have to install it manually.
 pub fn auto_install_adjacent_dxgi(paths: &LauncherPaths) {
