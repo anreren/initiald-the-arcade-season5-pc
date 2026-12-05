@@ -79,14 +79,15 @@ Minimalist native Rust (`egui`) interface with zero external runtime dependencie
 5. Click **PLAY**.
 
 ### Linux / Steam Deck
-1. Download `idacs5-launcher-linux-x86_64` and `dxgi.dll` from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases).
-2. Copy `dxgi.dll` into `App/DAC/WindowsNoEditor/GameProject/Binaries/Win64/dxgi.dll`.
-3. Make the launcher executable and run it:
+1. Download `idacs5-launcher-linux-x86_64` (or `idacs5-pc-linux-x86_64.tar.gz`) and `dxgi.dll` from [Releases](https://github.com/anreren/initiald-the-arcade-season5-pc/releases).
+2. Make the launcher executable and run it:
    ```bash
    chmod +x idacs5-launcher-linux-x86_64
    ./idacs5-launcher-linux-x86_64
    ```
-4. Select your game folder in the **Game** tab, pick an auto-detected (or custom) Proton/Wine version in **Proton / Wine**, and click **PLAY**.
+3. In the **Game** tab, select your game folder and click **Download Runtime** if you don't already have `InitialDLauncher` installed (downloads the official Linux GPL-3.0 runtime into `~/.local/share/idacs5/runtime`).
+4. Ensure `dxgi.dll` is at `App/DAC/WindowsNoEditor/GameProject/Binaries/Win64/dxgi.dll` (if kept next to `idacs5-launcher-linux-x86_64`, it is copied automatically on launch).
+5. Pick an auto-detected (or custom) Proton/Wine version in **Proton / Wine**, and click **PLAY**.
 
 ### Playing Multiplayer (Radmin VPN / LAN)
 1. Connect all players to the same **Radmin VPN** room or local LAN.

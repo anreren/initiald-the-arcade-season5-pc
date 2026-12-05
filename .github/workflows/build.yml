@@ -28,7 +28,7 @@ jobs:
         run: |
           cp target/release/idacs5-launcher idacs5-launcher-linux-x86_64
           chmod +x idacs5-launcher-linux-x86_64
-          tar -czf idacs5-pc-linux-x86_64.tar.gz idacs5-launcher-linux-x86_64 README.md scripts/build-collab-pak.py
+          tar -czf idacs5-pc-linux-x86_64.tar.gz idacs5-launcher-linux-x86_64 README.md scripts/build-collab-pak.py scripts/extract-event-art.py
       - uses: actions/upload-artifact@v4
         with:
           name: idacs5-launcher-linux-x86_64

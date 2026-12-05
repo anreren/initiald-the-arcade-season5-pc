@@ -989,15 +989,16 @@ pub fn launch_game(gfx: &GraphicsConfig, paths: &LauncherPaths) -> Result<(), St
 
         // Prefer native Linux `initiald-launcher` if present (handles WAL + SDL2 controller input).
         let (prog, args): (String, Vec<String>) = if paths.initiald_launcher_exe.exists() {
-            (
-                paths.initiald_launcher_exe.to_string_lossy().into_owned(),
-                vec![
-                    "--play".into(),
-                    "ta5".into(),
-                    "--render".into(),
-                    format!("{}x{}", gfx.width, gfx.height),
-                ],
-            )
+            let mut a = Vec::new();
+            if is_valid_game_root(&gfx.game_root) {
+                a.push("--library".into());
+                a.push(gfx.game_root.trim().to_owned());
+            }
+            a.push("--play".into());
+            a.push("ta5".into());
+            a.push("--render".into());
+            a.push(format!("{}x{}", gfx.width, gfx.height));
+            (paths.initiald_launcher_exe.to_string_lossy().into_owned(), a)
         } else {
             // Direct Proton/Wine fallback to GameProject-Win64-Shipping.exe
             let game_exe = PathBuf::from(&gfx.game_root)
