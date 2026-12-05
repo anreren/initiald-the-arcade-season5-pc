@@ -11,6 +11,7 @@ use dxgi::launcher_cfg::{
     SPECIAL_STORY_OPTIONS, WindowMode, detect_radmin_or_lan_ip, launch_game, open_firewall_ports,
     save_all_configs, set_multiplayer_preset,
 };
+#[cfg(not(windows))]
 use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
 use dxgi::server_config::{MultiplayerMode, ServerConfig};
 
@@ -32,6 +33,7 @@ enum Tab {
     Graphics,
     Multiplayer,
     Events,
+    #[cfg(not(windows))]
     Proton,
 }
 
@@ -48,7 +50,9 @@ struct IdacLauncherApp {
     srv: ServerConfig,
     paths: LauncherPaths,
     detected_ip: String,
+    #[cfg(not(windows))]
     runners: Vec<RunnerEntry>,
+    #[cfg(not(windows))]
     custom_runner_input: String,
     preview_focus: EventPreviewFocus,
     textures: HashMap<String, Option<TextureHandle>>,
@@ -62,16 +66,21 @@ impl IdacLauncherApp {
 
         let default_gfx = GraphicsConfig::default();
         let initial_paths = LauncherPaths::discover(&default_gfx);
+        #[allow(unused_mut)]
         let mut gfx = GraphicsConfig::load_or_default(&initial_paths.launcher_toml);
         let paths = LauncherPaths::discover(&gfx);
         let srv = ServerConfig::load_or_create(&paths.server_toml);
         let detected_ip = detect_radmin_or_lan_ip();
-        let runners = detect_runners(&gfx.custom_runners);
-        if gfx.proton_wine_path.is_empty() {
-            if let Some(first) = runners.first() {
-                gfx.proton_wine_path = first.path.clone();
+        #[cfg(not(windows))]
+        let runners = {
+            let list = detect_runners(&gfx.custom_runners);
+            if gfx.proton_wine_path.is_empty() {
+                if let Some(first) = list.first() {
+                    gfx.proton_wine_path = first.path.clone();
+                }
             }
-        }
+            list
+        };
 
         Self {
             tab: Tab::Play,
@@ -79,7 +88,9 @@ impl IdacLauncherApp {
             srv,
             paths,
             detected_ip,
+            #[cfg(not(windows))]
             runners,
+            #[cfg(not(windows))]
             custom_runner_input: String::new(),
             preview_focus: EventPreviewFocus::Expansion,
             textures: HashMap::new(),
@@ -98,6 +109,7 @@ impl IdacLauncherApp {
         self.status_is_err = true;
     }
 
+    #[cfg(not(windows))]
     fn refresh_runners(&mut self) {
         self.runners = detect_runners(&self.gfx.custom_runners);
         if self.gfx.proton_wine_path.is_empty() {
@@ -281,6 +293,7 @@ fn apply_minimal_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = Vec2::new(10.0, 10.0);
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
+    style.interaction.selectable_labels = false;
     ctx.set_style(style);
 }
 
@@ -317,13 +330,15 @@ impl eframe::App for IdacLauncherApp {
                 ui.label(RichText::new("SEASON 5 PC").size(10.0).strong().color(ACCENT));
                 ui.add_space(22.0);
 
-                for (tab, label) in [
+                let nav_items: &[(Tab, &str)] = &[
                     (Tab::Play, "Play"),
                     (Tab::Graphics, "Graphics"),
                     (Tab::Multiplayer, "Multiplayer"),
                     (Tab::Events, "Events"),
+                    #[cfg(not(windows))]
                     (Tab::Proton, "Proton / Wine"),
-                ] {
+                ];
+                for &(tab, label) in nav_items {
                     let active = self.tab == tab;
                     let resp = egui::Frame::none()
                         .fill(if active { BG_SURFACE_ACTIVE } else { Color32::TRANSPARENT })
@@ -411,6 +426,7 @@ impl eframe::App for IdacLauncherApp {
                     Tab::Graphics => self.ui_graphics(ui),
                     Tab::Multiplayer => self.ui_multiplayer(ui, ctx),
                     Tab::Events => self.ui_events(ui, ctx),
+                    #[cfg(not(windows))]
                     Tab::Proton => self.ui_proton(ui),
                 });
             });
@@ -928,6 +944,7 @@ impl IdacLauncherApp {
         });
     }
 
+    #[cfg(not(windows))]
     fn ui_proton(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Proton / Wine").size(20.0).strong());
