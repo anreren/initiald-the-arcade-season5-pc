@@ -45,6 +45,8 @@ Minimalist native Rust (`egui`) interface with zero external runtime dependencie
 - **Graphics (Full UE4 Configurator):**
   - Presets (`720p`, `900p`, `1080p`, `1440p`, `4K`) + custom `W × H`, Borderless / Fullscreen / Windowed, Resolution Scale (`50%`–`200%`), FPS Limit (`60`–`240` / Unlimited), VSync, `16:9` aspect toggle, and Game Language (`EN` / `JA`).
   - Quick Quality presets (`Low`, `Medium`, `High`, `Epic`, `Ultra`) + collapsible **Advanced UE4 Settings** (all 8 Scalability groups, Anti-Aliasing Method `Off`/`FXAA`/`TAA`/`MSAA`, Anisotropic Filtering `1x`–`16x`, Sharpen, Motion Blur, Bloom, Ambient Occlusion, Depth of Field, Lens Flare).
+- **Controls (Gamepad Rebinding & Deadzone):**
+  - Rebind all 10 cabinet actions (`Accelerate`, `Brake`, `Shift Up`, `Shift Down`, `View Change`, `Start`, `Insert / Remove Card`, `Insert Coin`, `Operator Test Menu`, `Service`) with Primary + Secondary gamepad buttons (`RT/R2`, `LT/L2`, `RB/R1`, `LB/L1`, `A/B/X/Y`, `START/BACK`, `L3/R3`, `GUIDE`), adjust **Stick Deadzone** (`0%`–`30%`), switch quick presets (`Racing (RT/LT)`, `Face (A/B)`, `Reset`), or open the runtime's **Steering Wheel Setup**. Saves directly to `rea-initiald/controls.cfg` and `settings/ta5.cfg`.
 - **Multiplayer (Radmin VPN / LAN + Same-Cabinet In-Store PvP):**
   - One-click **Solo**, **Host** (Cabinet 1 + Matchmaking Server + UDP Relay), and **Client** (Cabinet 2–4, saves stay 100% local) cards.
   - Auto-detects your Radmin VPN (`26.x.x.x`) or LAN IP with one-click **Copy**.

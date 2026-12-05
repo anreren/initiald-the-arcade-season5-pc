@@ -9,10 +9,11 @@ use std::thread;
 use eframe::egui::{self, Color32, ColorImage, Margin, RichText, Rounding, Stroke, TextureHandle, Vec2};
 
 use dxgi::launcher_cfg::{
-    APP_VERSION, AaMethod, COLLABO_OPTIONS, EXPANSION_OPTIONS, GraphicsConfig, LauncherPaths,
-    ReleaseInfo, WindowMode, apply_github_update, auto_install_adjacent_dxgi, check_github_update,
-    cleanup_old_update_binary, detect_radmin_or_lan_ip, download_official_runtime,
-    is_valid_game_root, launch_game, open_firewall_ports, pick_folder_dialog, save_all_configs,
+    APP_VERSION, AaMethod, COLLABO_OPTIONS, CONTROL_ACTIONS, ControlsConfig, EXPANSION_OPTIONS,
+    GraphicsConfig, LauncherPaths, PAD_INPUTS, ReleaseInfo, WindowMode, apply_github_update,
+    auto_install_adjacent_dxgi, check_github_update, cleanup_old_update_binary,
+    detect_radmin_or_lan_ip, download_official_runtime, is_valid_game_root, launch_game,
+    open_firewall_ports, pad_input_label, pick_folder_dialog, save_all_configs,
     set_multiplayer_preset,
 };
 #[cfg(not(windows))]
@@ -36,6 +37,7 @@ enum Tab {
     Play,
     Game,
     Graphics,
+    Controls,
     Multiplayer,
     Events,
     #[cfg(not(windows))]
@@ -52,6 +54,7 @@ struct IdacLauncherApp {
     tab: Tab,
     gfx: GraphicsConfig,
     srv: ServerConfig,
+    ctrl: ControlsConfig,
     paths: LauncherPaths,
     detected_ip: String,
     #[cfg(not(windows))]
@@ -87,6 +90,7 @@ impl IdacLauncherApp {
             }
         }
         let srv = ServerConfig::load_or_create(&paths.server_toml);
+        let ctrl = ControlsConfig::load_or_default(&paths.controls_cfg, &paths.ta5_settings_cfg);
         let detected_ip = detect_radmin_or_lan_ip();
         #[cfg(not(windows))]
         let runners = {
@@ -103,6 +107,7 @@ impl IdacLauncherApp {
             tab: Tab::Play,
             gfx,
             srv,
+            ctrl,
             paths,
             detected_ip,
             #[cfg(not(windows))]
@@ -240,16 +245,19 @@ impl IdacLauncherApp {
 
     fn save_all(&mut self) -> bool {
         self.paths = LauncherPaths::discover(&self.gfx);
-        match save_all_configs(&self.gfx, &self.srv, &self.paths) {
-            Ok(()) => {
-                self.set_ok("Saved");
-                true
-            }
-            Err(e) => {
-                self.set_err(e);
-                false
-            }
+        if let Err(e) = save_all_configs(&self.gfx, &self.srv, &self.paths) {
+            self.set_err(e);
+            return false;
         }
+        if let Err(e) = self
+            .ctrl
+            .save(&self.paths.controls_cfg, &self.paths.ta5_settings_cfg)
+        {
+            self.set_err(e);
+            return false;
+        }
+        self.set_ok("Saved");
+        true
     }
 
     fn save_and_launch(&mut self) {
@@ -436,6 +444,7 @@ impl eframe::App for IdacLauncherApp {
                     (Tab::Play, "Play"),
                     (Tab::Game, "Game"),
                     (Tab::Graphics, "Graphics"),
+                    (Tab::Controls, "Controls"),
                     (Tab::Multiplayer, "Multiplayer"),
                     (Tab::Events, "Events"),
                     #[cfg(not(windows))]
@@ -568,6 +577,7 @@ impl eframe::App for IdacLauncherApp {
                     Tab::Play => self.ui_play(ui, ctx),
                     Tab::Game => self.ui_game(ui),
                     Tab::Graphics => self.ui_graphics(ui),
+                    Tab::Controls => self.ui_controls(ui),
                     Tab::Multiplayer => self.ui_multiplayer(ui, ctx),
                     Tab::Events => self.ui_events(ui, ctx),
                     #[cfg(not(windows))]
@@ -936,6 +946,114 @@ impl IdacLauncherApp {
                         ui.end_row();
                     });
                 });
+        });
+    }
+
+    fn ui_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Controls").size(20.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Reset").clicked() {
+                    self.ctrl = ControlsConfig::default();
+                    self.set_ok("Reset to default gamepad layout");
+                }
+                if ui.small_button("Face (A/B)").clicked() {
+                    self.ctrl.preset_face_buttons();
+                    self.set_ok("Applied Face Buttons preset");
+                }
+                if ui.small_button("Racing (RT/LT)").clicked() {
+                    self.ctrl = ControlsConfig::default();
+                    self.set_ok("Applied Standard Racing preset");
+                }
+            });
+        });
+        ui.add_space(10.0);
+
+        surface().show(ui, |ui| {
+            egui::Grid::new("ctrl_top")
+                .num_columns(2)
+                .spacing([18.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label("Steering");
+                    ui.label(RichText::new("Left Stick / D-Pad").color(TEXT_LO));
+                    ui.end_row();
+
+                    ui.label("Stick Deadzone");
+                    let mut dz_pct = (self.ctrl.deadzone * 100.0).round() as u32;
+                    if ui
+                        .add(egui::Slider::new(&mut dz_pct, 0..=30).suffix("%"))
+                        .changed()
+                    {
+                        self.ctrl.deadzone = (dz_pct as f32) / 100.0;
+                    }
+                    ui.end_row();
+                });
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            egui::Grid::new("ctrl_binds")
+                .num_columns(3)
+                .spacing([16.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Action").size(11.5).strong().color(TEXT_LO));
+                    ui.label(RichText::new("Primary").size(11.5).strong().color(TEXT_LO));
+                    ui.label(RichText::new("Secondary").size(11.5).strong().color(TEXT_LO));
+                    ui.end_row();
+
+                    for (idx, (_, label)) in CONTROL_ACTIONS.iter().enumerate() {
+                        ui.label(*label);
+
+                        let pri_lbl = pad_input_label(&self.ctrl.bindings[idx].0);
+                        egui::ComboBox::from_id_salt(format!("ctrl_p_{idx}"))
+                            .width(150.0)
+                            .selected_text(pri_lbl)
+                            .show_ui(ui, |ui| {
+                                for &(k, name) in PAD_INPUTS {
+                                    ui.selectable_value(
+                                        &mut self.ctrl.bindings[idx].0,
+                                        k.to_owned(),
+                                        name,
+                                    );
+                                }
+                            });
+
+                        let sec_lbl = pad_input_label(&self.ctrl.bindings[idx].1);
+                        egui::ComboBox::from_id_salt(format!("ctrl_s_{idx}"))
+                            .width(150.0)
+                            .selected_text(sec_lbl)
+                            .show_ui(ui, |ui| {
+                                for &(k, name) in PAD_INPUTS {
+                                    ui.selectable_value(
+                                        &mut self.ctrl.bindings[idx].1,
+                                        k.to_owned(),
+                                        name,
+                                    );
+                                }
+                            });
+                        ui.end_row();
+                    }
+                });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.small_button("Steering Wheel Setup").clicked() {
+                    if self.paths.initiald_launcher_exe.is_file() {
+                        match Command::new(&self.paths.initiald_launcher_exe).spawn() {
+                            Ok(_) => self.set_ok("Opened runtime wheel setup"),
+                            Err(e) => self.set_err(format!("Failed to open runtime: {e}")),
+                        }
+                    } else {
+                        self.set_err("Runtime not installed (download it in the Game tab)");
+                    }
+                }
+                ui.label(
+                    RichText::new("Saves to rea-initiald/controls.cfg")
+                        .size(11.0)
+                        .color(TEXT_LO),
+                );
+            });
         });
     }
 

@@ -611,6 +611,8 @@ pub struct LauncherPaths {
     pub collab_pak: PathBuf,
     pub xelan_ta_ini: PathBuf,
     pub wal_xelan_ta_ini: PathBuf,
+    pub controls_cfg: PathBuf,
+    pub ta5_settings_cfg: PathBuf,
     pub initiald_launcher_exe: PathBuf,
     pub arcade_launcher_exe: PathBuf,
     pub idacs5_log: PathBuf,
@@ -677,6 +679,8 @@ impl LauncherPaths {
                 .join("App/DAC/WindowsNoEditor/GameProject/Plugins/XeLan/Content/XeLanConfigTA.ini"),
             wal_xelan_ta_ini: run_dir
                 .join("App/DAC/WindowsNoEditor/GameProject/Plugins/XeLan/Content/XeLanConfigTA.ini"),
+            controls_cfg: wal_base.join("controls.cfg"),
+            ta5_settings_cfg: wal_base.join("settings/ta5.cfg"),
             initiald_launcher_exe: PathBuf::from(&gfx.launcher_root).join(launcher_bin),
             arcade_launcher_exe: PathBuf::from(&gfx.launcher_root).join(wal_bin),
             idacs5_log: app_dir.join("idacs5-pc.log"),
@@ -692,6 +696,208 @@ impl LauncherPaths {
             wal_root,
             app_dir,
         }
+    }
+}
+
+/// All gamepad inputs supported by `InitialDLauncher` (`controls.cfg`).
+pub const PAD_INPUTS: &[(&str, &str)] = &[
+    ("none", "None"),
+    ("rt", "RT / R2"),
+    ("lt", "LT / L2"),
+    ("rb", "RB / R1"),
+    ("lb", "LB / L1"),
+    ("a", "A / Cross"),
+    ("b", "B / Circle"),
+    ("x", "X / Square"),
+    ("y", "Y / Triangle"),
+    ("start", "START / Options"),
+    ("back", "BACK / Share"),
+    ("l3", "L3"),
+    ("r3", "R3"),
+    ("guide", "GUIDE / Home"),
+];
+
+pub fn pad_input_label(key: &str) -> &'static str {
+    PAD_INPUTS
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key.trim()))
+        .map(|(_, l)| *l)
+        .unwrap_or("None")
+}
+
+/// Ordered cabinet actions matching `initiald-core::input::Button` + `Action`.
+pub const CONTROL_ACTIONS: &[(&str, &str)] = &[
+    ("pad_accel", "Accelerate"),
+    ("pad_brake", "Brake"),
+    ("pad_gear_up", "Shift Up"),
+    ("pad_gear_down", "Shift Down"),
+    ("pad_view", "View Change"),
+    ("pad_start", "Start"),
+    ("pad_card", "Insert / Remove Card"),
+    ("pad_coin", "Insert Coin"),
+    ("pad_test", "Operator Test Menu"),
+    ("pad_service", "Service"),
+];
+
+/// Gamepad rebinding + deadzone configuration synced to `rea-initiald/controls.cfg`
+/// and `rea-initiald/settings/ta5.cfg`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlsConfig {
+    /// `(primary, secondary)` `PadInput` keys (`"none"` when unbound) per `CONTROL_ACTIONS` index.
+    pub bindings: [(String, String); 10],
+    /// Steering stick deadzone (`0.00`..=`0.30`, saved in `settings/ta5.cfg`).
+    pub deadzone: f32,
+}
+
+impl Default for ControlsConfig {
+    fn default() -> Self {
+        Self {
+            bindings: [
+                ("rt".into(), "none".into()),      // Accelerate
+                ("lt".into(), "none".into()),      // Brake
+                ("rb".into(), "none".into()),      // Shift Up
+                ("lb".into(), "none".into()),      // Shift Down
+                ("y".into(), "none".into()),       // View Change
+                ("start".into(), "a".into()),      // Start
+                ("x".into(), "none".into()),       // Card
+                ("back".into(), "none".into()),    // Coin
+                ("none".into(), "none".into()),    // Test
+                ("none".into(), "none".into()),    // Service
+            ],
+            deadzone: 0.05,
+        }
+    }
+}
+
+impl ControlsConfig {
+    pub fn preset_face_buttons(&mut self) {
+        *self = Self::default();
+        self.bindings[0] = ("a".into(), "rt".into());   // Accelerate: A / RT
+        self.bindings[1] = ("b".into(), "lt".into());   // Brake: B / LT
+        self.bindings[2] = ("rb".into(), "none".into());
+        self.bindings[3] = ("lb".into(), "none".into());
+        self.bindings[4] = ("y".into(), "none".into());
+        self.bindings[5] = ("start".into(), "none".into());
+        self.bindings[6] = ("x".into(), "none".into());
+        self.bindings[7] = ("back".into(), "none".into());
+    }
+
+    pub fn parse_cfg(controls_text: &str, ta5_text: &str) -> Self {
+        let mut cfg = Self::default();
+        for raw in controls_text.lines() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_ascii_lowercase();
+            if let Some(idx) = CONTROL_ACTIONS.iter().position(|(ak, _)| *ak == key) {
+                let parts: Vec<&str> = val
+                    .split(',')
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty() && *s != "none")
+                    .filter(|s| PAD_INPUTS.iter().any(|(pk, _)| pk == s))
+                    .collect();
+                let first = parts.first().copied().unwrap_or("none").to_owned();
+                let second = parts.get(1).copied().unwrap_or("none").to_owned();
+                cfg.bindings[idx] = (first, second);
+            }
+        }
+        for raw in ta5_text.lines() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            if let Some((k, v)) = line.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("deadzone") {
+                    if let Ok(dz) = v.trim().parse::<f32>() {
+                        cfg.deadzone = dz.clamp(0.0, 0.30);
+                    }
+                }
+            }
+        }
+        cfg
+    }
+
+    pub fn load_or_default(controls_path: &Path, ta5_path: &Path) -> Self {
+        let c_txt = fs::read_to_string(controls_path).unwrap_or_default();
+        let t_txt = fs::read_to_string(ta5_path).unwrap_or_default();
+        Self::parse_cfg(&c_txt, &t_txt)
+    }
+
+    pub fn merge_controls_cfg(&self, existing: &str) -> String {
+        let mut out_lines: Vec<String> = Vec::new();
+        let mut written = [false; 10];
+        for line in existing.lines() {
+            let stripped = line.split('#').next().unwrap_or("").trim();
+            if let Some((k, _)) = stripped.split_once('=') {
+                let key = k.trim().to_ascii_lowercase();
+                if let Some(idx) = CONTROL_ACTIONS.iter().position(|(ak, _)| *ak == key) {
+                    if !written[idx] {
+                        out_lines.push(format!("{key} = {}", self.format_binding(idx)));
+                        written[idx] = true;
+                    }
+                    continue;
+                }
+            }
+            out_lines.push(line.to_owned());
+        }
+        for (idx, (key, _)) in CONTROL_ACTIONS.iter().enumerate() {
+            if !written[idx] {
+                out_lines.push(format!("{key} = {}", self.format_binding(idx)));
+            }
+        }
+        out_lines.join("\n") + "\n"
+    }
+
+    pub fn merge_ta5_deadzone(&self, existing: &str) -> String {
+        let dz_line = format!("deadzone = {:.2}", self.deadzone.clamp(0.0, 0.30));
+        let mut out_lines: Vec<String> = Vec::new();
+        let mut found = false;
+        for line in existing.lines() {
+            let stripped = line.split('#').next().unwrap_or("").trim();
+            if let Some((k, _)) = stripped.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("deadzone") {
+                    if !found {
+                        out_lines.push(dz_line.clone());
+                        found = true;
+                    }
+                    continue;
+                }
+            }
+            out_lines.push(line.to_owned());
+        }
+        if !found {
+            out_lines.push(dz_line);
+        }
+        out_lines.join("\n") + "\n"
+    }
+
+    fn format_binding(&self, idx: usize) -> String {
+        let (ref a, ref b) = self.bindings[idx];
+        match (a.as_str(), b.as_str()) {
+            ("none", "none") => "none".into(),
+            (p, "none") => p.to_owned(),
+            ("none", s) => s.to_owned(),
+            (p, s) if p == s => p.to_owned(),
+            (p, s) => format!("{p},{s}"),
+        }
+    }
+
+    pub fn save(&self, controls_path: &Path, ta5_path: &Path) -> Result<(), String> {
+        if let Some(parent) = controls_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create controls dir: {e}"))?;
+        }
+        let existing_c = fs::read_to_string(controls_path).unwrap_or_default();
+        fs::write(controls_path, self.merge_controls_cfg(&existing_c))
+            .map_err(|e| format!("Failed to save controls.cfg: {e}"))?;
+
+        if let Some(parent) = ta5_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create settings dir: {e}"))?;
+        }
+        let existing_t = fs::read_to_string(ta5_path).unwrap_or_default();
+        fs::write(ta5_path, self.merge_ta5_deadzone(&existing_t))
+            .map_err(|e| format!("Failed to save ta5.cfg: {e}"))?;
+        Ok(())
     }
 }
 
@@ -1457,5 +1663,29 @@ mod tests {
         assert!(!is_newer_version("v0.3.6", "v0.3.6"));
         assert!(!is_newer_version("v0.3.6", "v0.3.5"));
         assert!(!is_newer_version("v0.3.6", "v0.3.6-rc1"));
+    }
+
+    #[test]
+    fn controls_cfg_roundtrips_and_preserves_other_lines() {
+        let existing = "# custom comment\nwheel_steer = 0\npad_accel = rt\n";
+        let mut ctrl = ControlsConfig::default();
+        ctrl.bindings[0] = ("a".into(), "rt".into());
+        ctrl.bindings[2] = ("x".into(), "none".into());
+        ctrl.deadzone = 0.12;
+
+        let merged_c = ctrl.merge_controls_cfg(existing);
+        assert!(merged_c.contains("wheel_steer = 0"));
+        assert!(merged_c.contains("pad_accel = a,rt"));
+        assert!(merged_c.contains("pad_gear_up = x"));
+        assert!(merged_c.contains("pad_test = none"));
+
+        let merged_t = ctrl.merge_ta5_deadzone("render = 1920x1080\ndeadzone = 0.05\n");
+        assert!(merged_t.contains("render = 1920x1080"));
+        assert!(merged_t.contains("deadzone = 0.12"));
+
+        let parsed = ControlsConfig::parse_cfg(&merged_c, &merged_t);
+        assert_eq!(parsed.bindings[0], ("a".into(), "rt".into()));
+        assert_eq!(parsed.bindings[2], ("x".into(), "none".into()));
+        assert!((parsed.deadzone - 0.12).abs() < 0.001);
     }
 }
