@@ -390,15 +390,15 @@ impl RelayState {
         let mut fwd = pkt.to_vec();
         fwd[0] &= !FLAG_RELIABLE;
 
-        // Forward packet to all other peers in the same room (or all other peers if room unset)
+        // Broadcast to ALL peers in the same room (including sender):
+        // SEGA's RoomEntry handler (RVA 0x7dcd74 -> 0x750b70) only advances once its
+        // member map reaches `matching_players` (2), and never inserts self_session_id
+        // locally — it expects the Relay Server's room broadcast to echo back to self too.
         let sender_room = self
             .peers_by_addr
             .get(&src)
             .and_then(|p| p.room_name.clone());
         for (dst_addr, peer) in &self.peers_by_addr {
-            if *dst_addr == src {
-                continue;
-            }
             let same_room = match (&sender_room, &peer.room_name) {
                 (Some(a), Some(b)) => a == b,
                 _ => true,
@@ -596,7 +596,7 @@ mod tests {
             "1,192.168.194.38,50011,"
         );
 
-        // 4. Reliable Data packet (1000, FLAG_RELIABLE) from Host -> ACK to Host + forwarded to Client with FLAG_RELIABLE cleared
+        // 4. Reliable Data packet (1000, FLAG_RELIABLE) from Host -> ACK to Host + broadcast to ALL room peers (including Host) with FLAG_RELIABLE cleared
         let data_pkt = RelayHeader {
             flag_lo: FLAG_RELIABLE,
             flag_hi: 0,
@@ -607,14 +607,18 @@ mod tests {
         }
         .encode(b"hello_opponent");
         let fwd = state.handle_packet(&data_pkt, host_addr, now);
-        assert_eq!(fwd.len(), 2);
+        assert_eq!(fwd.len(), 3);
         assert_eq!(fwd[0].0, host_addr);
         assert_eq!(RelayHeader::parse(&fwd[0].1).unwrap().flag_lo, FLAG_ACK);
-        assert_eq!(fwd[1].0, peer_addr);
-        let fwd_hdr = RelayHeader::parse(&fwd[1].1).unwrap();
-        assert_eq!(fwd_hdr.flag_lo, 0);
-        assert_eq!(fwd_hdr.command_id, CMD_DATA);
-        assert_eq!(&fwd[1].1[RELAY_HEADER_LEN..], b"hello_opponent");
+        let broadcasted: Vec<SocketAddr> = fwd[1..].iter().map(|(a, _)| *a).collect();
+        assert!(broadcasted.contains(&host_addr));
+        assert!(broadcasted.contains(&peer_addr));
+        for (_, bytes) in &fwd[1..] {
+            let fwd_hdr = RelayHeader::parse(bytes).unwrap();
+            assert_eq!(fwd_hdr.flag_lo, 0);
+            assert_eq!(fwd_hdr.command_id, CMD_DATA);
+            assert_eq!(&bytes[RELAY_HEADER_LEN..], b"hello_opponent");
+        }
 
         // 5. UTF-16LE RoomIn payload extracts clean room name
         let utf16_room: Vec<u8> = std::iter::once(0x22u8)
