@@ -1719,10 +1719,45 @@ pub fn open_firewall_ports(
     }
     #[cfg(not(windows))]
     {
-        let _ = preferred_adapter;
-        Ok(format!(
-            "Linux Firewall: run `sudo ufw allow {matching_port}/tcp && sudo ufw allow {relay_port},32410,32411,32420/udp`"
-        ))
+        // Escape single quotes for sh -c '...'
+        let metric_sh = if let Some(iface) = preferred_adapter.filter(|s| !s.trim().is_empty()) {
+            let safe: String = iface
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .collect();
+            if !safe.is_empty() {
+                format!(
+                    "if command -v nmcli >/dev/null 2>&1; then \
+                       CON=$(nmcli -t -f NAME,DEVICE con show --active 2>/dev/null | awk -F: '$2==\"{safe}\"{{print $1; exit}}'); \
+                       if [ -n \"$CON\" ]; then nmcli con mod \"$CON\" ipv4.route-metric 5 && nmcli con up \"$CON\" >/dev/null 2>&1 || true; fi; \
+                     fi; \
+                     if command -v ifmetric >/dev/null 2>&1; then ifmetric {safe} 5 || true; fi; "
+                )
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        let fw_sh = format!(
+            "if command -v ufw >/dev/null 2>&1; then \
+               ufw allow {matching_port}/tcp >/dev/null 2>&1 || true; \
+               ufw allow {relay_port}/udp >/dev/null 2>&1 || true; \
+               ufw allow 32410:32411/udp >/dev/null 2>&1 || true; \
+               ufw allow 32420/udp >/dev/null 2>&1 || true; \
+             elif command -v firewall-cmd >/dev/null 2>&1; then \
+               firewall-cmd --add-port={matching_port}/tcp --add-port={relay_port}/udp --add-port=32410-32411/udp --add-port=32420/udp >/dev/null 2>&1 || true; \
+             fi; \
+             {metric_sh}true"
+        );
+
+        match Command::new("pkexec").args(["sh", "-c", &fw_sh]).spawn() {
+            Ok(_) => Ok("Linux Firewall & Adapter Metric (5) pkexec prompt launched — enter password to apply.".into()),
+            Err(_) => Ok(format!(
+                "Run as root: sudo ufw allow {matching_port}/tcp && sudo ufw allow {relay_port}/udp && sudo ufw allow 32410:32411/udp && sudo ufw allow 32420/udp"
+            )),
+        }
     }
 }
 
