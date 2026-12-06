@@ -48,12 +48,12 @@ store_name = "IDACS5 PC"
 timerelease_no = 0
 timerelease_avatar_gacha_no = 102
 
-# Active Offline Events
+# Active Offline Events (Battle Gift & League Rewards default to false to skip card-login banners)
 enable_stamp_event = true
-enable_battle_gift_event = true
+enable_battle_gift_event = false
 enable_round_event = true
 enable_timetrial_event = true
-enable_league_rewards = true
+enable_league_rewards = false
 
 # Special Mode in Mode Select (0 = disabled by default; Story_02..06 are in Single Story via _99_P.pak):
 #   0 = Disabled (recommended)
@@ -164,10 +164,10 @@ impl Default for ServerConfig {
             timerelease_no: 0,
             timerelease_avatar_gacha_no: 102,
             enable_stamp_event: true,
-            enable_battle_gift_event: true,
+            enable_battle_gift_event: false,
             enable_round_event: true,
             enable_timetrial_event: true,
-            enable_league_rewards: true,
+            enable_league_rewards: false,
             special_story_type: 0, // Story_02..06 unhidden in Single Story via _99_P.pak
             expansion_content_id: 99, // Both 03_SOZO (Kaiji) + 04_TAIKEN (Touhou/Taiken)
             expansion_map_id: 0,
@@ -466,9 +466,9 @@ mod tests {
         assert_eq!(cfg.timerelease_no, 0);
         assert_eq!(cfg.collabo_id, 12);
         assert!(cfg.enable_stamp_event);
-        assert!(cfg.enable_battle_gift_event);
+        assert!(!cfg.enable_battle_gift_event);
         assert!(cfg.enable_round_event);
-        assert!(cfg.enable_league_rewards);
+        assert!(!cfg.enable_league_rewards);
         assert!(!cfg.sandbox_free_tickets);
     }
 

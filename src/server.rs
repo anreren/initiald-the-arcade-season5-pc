@@ -497,6 +497,9 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
             "stamp_info".into(),
             build_boot_stamp_info(cfg, start_dt, end_dt),
         );
+    } else {
+        obj.insert("play_stamp_enable".into(), json!(0));
+        obj.insert("stamp_info".into(), json!([]));
     }
 
     if cfg.expansion_content_id > 0 {
@@ -525,10 +528,14 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
             "battle_gift_event_master".into(),
             build_boot_battle_gift_event(start_dt, end_dt),
         );
+    } else {
+        obj.insert("battle_gift_event_master".into(), json!([]));
     }
 
     if cfg.enable_round_event {
         obj.insert("round_event".into(), build_boot_round_event(start_dt, end_dt));
+    } else {
+        obj.insert("round_event".into(), json!([]));
     }
 }
 
@@ -612,8 +619,16 @@ mod tests {
         assert_eq!(resp["timetrial_event_data"]["reward"].as_array().unwrap().len(), 3);
         assert_eq!(resp["number_lottery_data"].as_array().unwrap().len(), 10);
         assert_eq!(resp["stamp_info"].as_array().unwrap().len(), 1);
-        assert_eq!(resp["battle_gift_event_master"][0]["gift_data"].as_array().unwrap().len(), 6);
+        assert_eq!(resp["battle_gift_event_master"].as_array().unwrap().len(), 0);
         assert_eq!(resp["round_event"][0]["vscount"].as_array().unwrap().len(), 5);
+        assert_eq!(resp["league_flag"], 0);
+
+        // Opt-in login banner events still populate full reward tables when enabled
+        let mut opt_in = cfg.clone();
+        opt_in.enable_battle_gift_event = true;
+        opt_in.enable_league_rewards = true;
+        enrich_config_data(&mut resp, &opt_in, "310");
+        assert_eq!(resp["battle_gift_event_master"][0]["gift_data"].as_array().unwrap().len(), 6);
         assert_eq!(resp["league_flag"], 1);
     }
 
