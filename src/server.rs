@@ -126,7 +126,8 @@ fn header_value<'a>(header: &'a str, key: &str) -> &'a str {
 }
 
 fn parse_route(path: &str) -> (String, String) {
-    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let clean = path.split('?').next().unwrap_or(path);
+    let parts: Vec<&str> = clean.split('/').filter(|p| !p.is_empty()).collect();
     match parts.iter().position(|p| p.starts_with("initiald")) {
         Some(i) if parts[i] == "initiald-matching" => (
             "matching".to_string(),
@@ -136,10 +137,14 @@ fn parse_route(path: &str) -> (String, String) {
             parts.get(i + 1).unwrap_or(&"").to_ascii_lowercase(),
             parts.get(i + 2).unwrap_or(&"").to_ascii_lowercase(),
         ),
-        None => (
-            String::new(),
-            parts.last().unwrap_or(&"").to_ascii_lowercase(),
-        ),
+        None => {
+            let last = parts.last().unwrap_or(&"").to_ascii_lowercase();
+            if last == "regist" || last == "status" {
+                ("matching".to_string(), last)
+            } else {
+                (String::new(), last)
+            }
+        }
     }
 }
 
