@@ -202,6 +202,16 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
         .map(|a| a.ip().to_string())
         .filter(|ip| ip != "0.0.0.0" && ip != "127.0.0.1");
 
+    let peer_ip_tag: u64 = match stream.peer_addr().map(|a| a.ip()) {
+        Ok(std::net::IpAddr::V4(v4)) if !v4.is_loopback() => u32::from(v4) as u64,
+        _ => 0,
+    };
+    let matching_player_id: u64 = if peer_ip_tag == 0 {
+        user_id
+    } else {
+        (peer_ip_tag << 32) ^ user_id
+    };
+
     let response_json = if path == "/health" || endpoint == "health" {
         json!({
             "status": "ok",
@@ -229,7 +239,12 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
             })
         } else {
             let mut hub = state.matching.lock().unwrap_or_else(|e| e.into_inner());
-            hub.handle_endpoint(&endpoint, user_id, &req_json, local_advertised_ip.as_deref())
+            hub.handle_endpoint(
+                &endpoint,
+                matching_player_id,
+                &req_json,
+                local_advertised_ip.as_deref(),
+            )
         }
     } else if category == "team" {
         if state.cfg.multiplayer_mode == MultiplayerMode::Client && !state.cfg.host_ip.is_empty() {
