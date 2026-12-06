@@ -400,6 +400,16 @@ static SERVER_CFG_PATH: OnceLock<PathBuf> = OnceLock::new();
 pub fn config_path() -> &'static Path {
     SERVER_CFG_PATH
         .get_or_init(|| {
+            if let Ok(explicit) = std::env::var("IDACS5_SERVER_TOML") {
+                let trimmed = explicit.trim();
+                if !trimmed.is_empty() {
+                    let p = PathBuf::from(trimmed);
+                    if let Some(parent) = p.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    return p;
+                }
+            }
             #[cfg(windows)]
             if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
                 let dir = PathBuf::from(local_app_data).join("idacs5");

@@ -1448,15 +1448,27 @@ pub fn launch_game(gfx: &GraphicsConfig, paths: &LauncherPaths) -> Result<(), St
                 })?
         };
 
-        let prefix = if gfx.wine_prefix.trim().is_empty() {
+        let raw_prefix = gfx.wine_prefix.trim();
+        let prefix = if raw_prefix.is_empty()
+            || Path::new(raw_prefix)
+                .join("GameProject-Win64-Shipping.exe")
+                .is_file()
+        {
             paths.app_dir.join("wine-prefix/initiald")
         } else {
-            PathBuf::from(&gfx.wine_prefix)
+            PathBuf::from(raw_prefix)
         };
         let _ = fs::create_dir_all(&prefix);
 
+        // Expose Linux `idac-server.toml` to Windows `dxgi.dll` inside Proton/Wine via `Z:\...`
+        let wine_server_toml = format!(
+            "Z:{}",
+            paths.server_toml.to_string_lossy().replace('/', "\\")
+        );
+
         let mut env_pairs: Vec<(&str, String)> = vec![
             ("WINEDLLOVERRIDES", "dxgi=n,b".into()),
+            ("IDACS5_SERVER_TOML", wine_server_toml),
             ("WINEESYNC", if gfx.enable_esync { "1" } else { "0" }.into()),
             ("WINEFSYNC", if gfx.enable_fsync { "1" } else { "0" }.into()),
             ("PROTON_NO_ESYNC", if gfx.enable_esync { "0" } else { "1" }.into()),
