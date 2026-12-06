@@ -339,6 +339,10 @@ pub fn collabo_display_name(collabo_id: u32) -> &'static str {
 /// Builds a Season 5 compliant `stamp_info` array matching `GameProject-Win64-Shipping.exe`
 /// parser at RVA `0x77c84e..0x77d359` and `DT_PlayStampDefaultSheet` (`sheet_design` 0..6,
 /// `sheet_stamp` 1..8).
+///
+/// Every square (`1..=10`) across 45 sheets (450 rewards total) grants a car cosmetic item,
+/// alternating across Keyrings (`cat=22`), Tachometers (`cat=6`), Water Cups (`cat=26`),
+/// and Neon Lights (`cat=35`), with boosted stamp gain per play.
 pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> Value {
     let stamp_id = active_stamp_event_id(cfg);
     let event_nm = collabo_display_name(cfg.collabo_id);
@@ -353,89 +357,105 @@ pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> 
     };
     let sheet_stamp = ((cfg.collabo_id % 8) + 1) as i32;
 
+    // Verified Season 5 ERewardCategoryID values & Factory DataTable ID ranges:
+    // - 22 (MirrorAccessory / Keyrings):    1..=150 (from DT_MirrorAccessory)
+    // - 6  (Meter / Tachometers):           1..=112 (from DT_WidgetSetting_Factory_CustomizeMeter)
+    // - 26 (PaperCup / Water Cups):         1..=65  (from DT_WidgetSetting_Factory_CustomizeCup)
+    // - 35 (Liminous / Neon Lights):        1..=126 (from DT_NeonTableInfo)
+    const CAT_KEYRING: u32 = 22;
+    const CAT_TACHOMETER: u32 = 6;
+    const CAT_WATER_CUP: u32 = 26;
+    const CAT_NEON: u32 = 35;
+
+    let mut next_keyring = 1u32;
+    let mut next_tach = 1u32;
+    let mut next_cup = 1u32;
+    let mut next_neon = 1u32;
+
+    // Interleave all 4 cosmetic categories round-robin until all Tachometers (112),
+    // Water Cups (65), Neon Lights (126), and 147 Keyrings are placed across 45 sheets (450 squares).
+    const TOTAL_SHEETS: u32 = 45;
+    const SQUARES_PER_SHEET: u32 = 10;
+    let mut rewards: Vec<(u32, u32)> = Vec::with_capacity((TOTAL_SHEETS * SQUARES_PER_SHEET) as usize);
+    let mut turn = 0usize;
+    while rewards.len() < (TOTAL_SHEETS * SQUARES_PER_SHEET) as usize {
+        let picked = match turn % 4 {
+            0 => {
+                let id = next_keyring;
+                next_keyring = if next_keyring >= 150 { 1 } else { next_keyring + 1 };
+                Some((CAT_KEYRING, id))
+            }
+            1 if next_tach <= 112 => {
+                let id = next_tach;
+                next_tach += 1;
+                Some((CAT_TACHOMETER, id))
+            }
+            2 if next_cup <= 65 => {
+                let id = next_cup;
+                next_cup += 1;
+                Some((CAT_WATER_CUP, id))
+            }
+            3 if next_neon <= 126 => {
+                let id = next_neon;
+                next_neon += 1;
+                Some((CAT_NEON, id))
+            }
+            _ => None,
+        };
+        if let Some(item) = picked {
+            rewards.push(item);
+        }
+        turn += 1;
+    }
+
+    let mut sheets = Vec::with_capacity(TOTAL_SHEETS as usize);
+    for sheet_idx in 0..TOTAL_SHEETS {
+        let sheet_no = sheet_idx + 1;
+        let loop_flag = if sheet_no == TOTAL_SHEETS { 1 } else { 0 };
+        let mut stamp_sheet = Vec::with_capacity(SQUARES_PER_SHEET as usize);
+        for masu in 1..=SQUARES_PER_SHEET {
+            let idx = (sheet_idx * SQUARES_PER_SHEET + (masu - 1)) as usize;
+            let (cat_a, type_a) = rewards[idx];
+            let is_end = masu == SQUARES_PER_SHEET;
+            stamp_sheet.push(json!({
+                "reward_setting_masu": masu,
+                "reward_category_a": cat_a,
+                "reward_type_a": type_a,
+                "reward_category_b": if is_end { 1 } else { 0 },
+                "reward_type_b": if is_end { 10000 } else { 0 },
+                "reward_is_pickup": if is_end { 1 } else { 0 },
+                "reward_pickup_display_name": if is_end { "SHEET COMPLETE" } else { "" }
+            }));
+        }
+        sheets.push(json!({
+            "sheet_no": sheet_no,
+            "loop_flag": loop_flag,
+            "stamp_sheet": stamp_sheet
+        }));
+    }
+
     json!([{
         "m_stamp_event_id": stamp_id,
         "stamp_event_nm": event_nm,
         "start_dt": start_dt,
         "end_dt": end_dt,
-        "play_bonus": 1,
-        "daily_bonus": 1,
-        "weekly_bonus": 1,
+        "play_bonus": 3,
+        "daily_bonus": 3,
+        "weekly_bonus": 3,
         "add_bonus": [
             {
                 "bonus_category": 1,
                 "bonus_play_num": 1,
-                "bonus_stamp_num": 1,
+                "bonus_stamp_num": 3,
                 "bonus_daily_flag": 0
             }
         ],
         "sheet_design": sheet_design,
         "sheet_stamp": sheet_stamp,
         "sheet_prohibitfreeplaystampcount": 0,
-        "sheet_set": [
-            {
-                "sheet_no": 1,
-                "loop_flag": 1,
-                "stamp_sheet": [
-                    {
-                        "reward_setting_masu": 1,
-                        "reward_category_a": 1,
-                        "reward_type_a": 5000,
-                        "reward_category_b": 5,
-                        "reward_type_b": 1,
-                        "reward_is_pickup": 0,
-                        "reward_pickup_display_name": ""
-                    },
-                    {
-                        "reward_setting_masu": 2,
-                        "reward_category_a": 3,
-                        "reward_type_a": 2,
-                        "reward_category_b": 0,
-                        "reward_type_b": 0,
-                        "reward_is_pickup": 0,
-                        "reward_pickup_display_name": ""
-                    },
-                    {
-                        "reward_setting_masu": 3,
-                        "reward_category_a": 21,
-                        "reward_type_a": 418,
-                        "reward_category_b": 0,
-                        "reward_type_b": 0,
-                        "reward_is_pickup": 0,
-                        "reward_pickup_display_name": ""
-                    },
-                    {
-                        "reward_setting_masu": 5,
-                        "reward_category_a": 18,
-                        "reward_type_a": 117,
-                        "reward_category_b": 5,
-                        "reward_type_b": 2,
-                        "reward_is_pickup": 1,
-                        "reward_pickup_display_name": "COLLAB BONUS"
-                    },
-                    {
-                        "reward_setting_masu": 7,
-                        "reward_category_a": 34,
-                        "reward_type_a": 1,
-                        "reward_category_b": 0,
-                        "reward_type_b": 0,
-                        "reward_is_pickup": 0,
-                        "reward_pickup_display_name": ""
-                    },
-                    {
-                        "reward_setting_masu": 10,
-                        "reward_category_a": 7,
-                        "reward_type_a": 9,
-                        "reward_category_b": 1,
-                        "reward_type_b": 20000,
-                        "reward_is_pickup": 1,
-                        "reward_pickup_display_name": "SHEET COMPLETE"
-                    }
-                ]
-            }
-        ],
-        "weekday_bonus": 1,
-        "weekend_bonus": 2,
+        "sheet_set": sheets,
+        "weekday_bonus": 2,
+        "weekend_bonus": 3,
         "convert_from_stamp_event_nm": ""
     }])
 }
