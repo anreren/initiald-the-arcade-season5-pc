@@ -187,7 +187,18 @@ pub fn handle_client(stream: TcpStream, state: &ServerState) -> std::io::Result<
     }
 
     let req_json: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-    let (category, endpoint) = parse_route(&path);
+    let (mut category, mut endpoint) = parse_route(&path);
+    // Some wal_alls setups resolve `0.0.0.0regist` / `0.0.0.0status` as `POST /` with the
+    // matching JSON payload directly in the body; detect those unambiguously by payload keys.
+    if category != "matching" {
+        if req_json.get("matching_zone").is_some() {
+            category = "matching".to_string();
+            endpoint = "regist".to_string();
+        } else if req_json.get("cancel_flag").is_some() {
+            category = "matching".to_string();
+            endpoint = "status".to_string();
+        }
+    }
     let user_id: u64 = header_value(&app_header, "session").parse().unwrap_or(0);
     let country: u64 = header_value(&app_header, "a_country").parse().unwrap_or(19);
     let path_version = path
