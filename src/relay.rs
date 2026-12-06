@@ -19,9 +19,13 @@ use std::time::{Duration, Instant};
 
 use crate::server_config::{DEFAULT_ECHO1_PORT, DEFAULT_ECHO2_PORT, log_line};
 
-const FLAG_FIN: u8 = 0x01;
-const FLAG_SYN: u8 = 0x02;
+// Verified from FRelayConnectionHandler::CheckSystemPacket (RVA 0x7c08bc & 0x7c0975):
+// - bit 0 (0x01) = SYN
+// - bit 1 (0x02) = ACK  (SYN+ACK = 0x03 -> `and al, 3; cmp al, 3`)
+// - bit 2 (0x04) = FIN  (`shr al, 2; test al, 1`)
+const FLAG_SYN: u8 = 0x01;
 const FLAG_SYN_ACK: u8 = 0x03;
+const FLAG_FIN: u8 = 0x04;
 
 const RELAY_HEADER_LEN: usize = 16;
 const PEER_TTL: Duration = Duration::from_secs(90);
