@@ -1694,9 +1694,11 @@ pub fn open_firewall_ports(
     {
         let metric_cmd = if let Some(alias) = preferred_adapter.filter(|s| !s.trim().is_empty()) {
             let safe = alias.replace('\'', "''");
+            // Use `-eq` inside `Where-Object` (NOT `-InterfaceAlias` directly!) because ZeroTier
+            // adapter names contain `[networkId]` brackets which PowerShell treats as wildcards.
             format!(
                 "Get-NetIPInterface -AddressFamily IPv4 | Where-Object {{ $_.InterfaceAlias -match 'ZeroTier|Radmin|Tailscale|Hamachi' }} | Set-NetIPInterface -InterfaceMetric 50 -ErrorAction SilentlyContinue; \
-                 Set-NetIPInterface -InterfaceAlias '{safe}' -AddressFamily IPv4 -InterfaceMetric 5 -ErrorAction SilentlyContinue"
+                 Get-NetIPInterface -AddressFamily IPv4 | Where-Object {{ $_.InterfaceAlias -eq '{safe}' }} | Set-NetIPInterface -InterfaceMetric 5 -ErrorAction SilentlyContinue"
             )
         } else {
             "Get-NetIPInterface -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -match 'ZeroTier|Radmin' } | Set-NetIPInterface -InterfaceMetric 5 -ErrorAction SilentlyContinue".into()
