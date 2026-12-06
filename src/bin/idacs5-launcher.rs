@@ -10,11 +10,12 @@ use eframe::egui::{self, Color32, ColorImage, Margin, RichText, Rounding, Stroke
 
 use dxgi::launcher_cfg::{
     APP_VERSION, AaMethod, COLLABO_OPTIONS, CONTROL_ACTIONS, ControlsConfig, EXPANSION_OPTIONS,
-    GraphicsConfig, LauncherPaths, PAD_INPUTS, ReleaseInfo, WindowMode, apply_github_update,
-    auto_install_adjacent_dxgi, check_github_update, cleanup_old_update_binary,
-    detect_radmin_or_lan_ip, download_official_runtime, is_valid_game_root, launch_game,
-    open_firewall_ports, pad_input_label, pick_folder_dialog, save_all_configs,
-    set_multiplayer_preset, test_host_connection,
+    GraphicsConfig, LauncherPaths, NetworkAdapter, PAD_INPUTS, ReleaseInfo, WindowMode,
+    apply_github_update, auto_install_adjacent_dxgi, check_github_update,
+    cleanup_old_update_binary, detect_network_adapters, detect_radmin_or_lan_ip,
+    download_official_runtime, is_valid_game_root, launch_game, open_firewall_ports,
+    pad_input_label, pick_folder_dialog, save_all_configs, set_multiplayer_preset,
+    test_host_connection,
 };
 #[cfg(not(windows))]
 use dxgi::proton::{RunnerEntry, detect_runners, resolve_custom_runner};
@@ -56,6 +57,8 @@ struct IdacLauncherApp {
     srv: ServerConfig,
     ctrl: ControlsConfig,
     paths: LauncherPaths,
+    adapters: Vec<NetworkAdapter>,
+    selected_adapter: usize,
     detected_ip: String,
     #[cfg(not(windows))]
     runners: Vec<RunnerEntry>,
@@ -91,7 +94,19 @@ impl IdacLauncherApp {
         }
         let srv = ServerConfig::load_or_create(&paths.server_toml);
         let ctrl = ControlsConfig::load_or_default(&paths.controls_cfg, &paths.ta5_settings_cfg);
-        let detected_ip = detect_radmin_or_lan_ip();
+        let adapters = detect_network_adapters();
+        let selected_adapter = if !srv.host_ip.trim().is_empty() {
+            adapters
+                .iter()
+                .position(|a| a.ip == srv.host_ip.trim())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let detected_ip = adapters
+            .get(selected_adapter)
+            .map(|a| a.ip.clone())
+            .unwrap_or_else(detect_radmin_or_lan_ip);
         #[cfg(not(windows))]
         let runners = {
             let list = detect_runners(&gfx.custom_runners);
@@ -109,6 +124,8 @@ impl IdacLauncherApp {
             srv,
             ctrl,
             paths,
+            adapters,
+            selected_adapter,
             detected_ip,
             #[cfg(not(windows))]
             runners,
@@ -1092,16 +1109,52 @@ impl IdacLauncherApp {
         // In-Store Cabinet + Host IP
         surface().show(ui, |ui| {
             egui::Grid::new("mp_grid").num_columns(2).spacing([18.0, 12.0]).show(ui, |ui| {
-                ui.label("Your IP");
+                ui.label("Network Adapter");
                 ui.horizontal(|ui| {
-                    let show = if self.detected_ip.is_empty() { "—" } else { &self.detected_ip };
-                    ui.label(RichText::new(show).strong());
+                    if self.adapters.is_empty() {
+                        let show = if self.detected_ip.is_empty() { "—" } else { &self.detected_ip };
+                        ui.label(RichText::new(show).strong());
+                    } else {
+                        let idx = self.selected_adapter.min(self.adapters.len() - 1);
+                        let cur_label = self.adapters[idx].display_label();
+                        let prev_idx = idx;
+                        egui::ComboBox::from_id_salt("net_adapter_cb")
+                            .width(240.0)
+                            .selected_text(cur_label)
+                            .show_ui(ui, |ui| {
+                                for (i, a) in self.adapters.iter().enumerate() {
+                                    ui.selectable_value(&mut self.selected_adapter, i, a.display_label());
+                                }
+                            });
+                        if self.selected_adapter != prev_idx {
+                            if let Some(a) = self.adapters.get(self.selected_adapter) {
+                                self.detected_ip = a.ip.clone();
+                                if self.srv.multiplayer_mode == MultiplayerMode::Host {
+                                    self.srv.host_ip = a.ip.clone();
+                                }
+                            }
+                        }
+                    }
                     if !self.detected_ip.is_empty() && ui.small_button("Copy").clicked() {
                         ctx.copy_text(self.detected_ip.clone());
-                        self.set_ok("IP copied");
+                        self.set_ok(format!("Copied {}", self.detected_ip));
                     }
                     if ui.small_button("Refresh").clicked() {
-                        self.detected_ip = detect_radmin_or_lan_ip();
+                        let prev_ip = self.detected_ip.clone();
+                        self.adapters = detect_network_adapters();
+                        self.selected_adapter = self
+                            .adapters
+                            .iter()
+                            .position(|a| a.ip == prev_ip)
+                            .unwrap_or(0);
+                        self.detected_ip = self
+                            .adapters
+                            .get(self.selected_adapter)
+                            .map(|a| a.ip.clone())
+                            .unwrap_or_else(detect_radmin_or_lan_ip);
+                        if self.srv.multiplayer_mode == MultiplayerMode::Host && !self.detected_ip.is_empty() {
+                            self.srv.host_ip = self.detected_ip.clone();
+                        }
                     }
                 });
                 ui.end_row();
@@ -1145,7 +1198,11 @@ impl IdacLauncherApp {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.small_button("Open Firewall Ports").clicked() {
-                    match open_firewall_ports(self.srv.matching_port, self.srv.relay_port) {
+                    let preferred = self
+                        .adapters
+                        .get(self.selected_adapter)
+                        .map(|a| a.name.as_str());
+                    match open_firewall_ports(self.srv.matching_port, self.srv.relay_port, preferred) {
                         Ok(msg) => self.set_ok(msg),
                         Err(e) => self.set_err(e),
                     }

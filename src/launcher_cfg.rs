@@ -1577,14 +1577,134 @@ pub fn launch_game(gfx: &GraphicsConfig, paths: &LauncherPaths) -> Result<(), St
     }
 }
 
-/// Opens multiplayer firewall ports (Windows UAC PowerShell; Linux returns instructions).
-pub fn open_firewall_ports(matching_port: u16, relay_port: u16) -> Result<String, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkAdapter {
+    pub name: String,
+    pub ip: String,
+}
+
+impl NetworkAdapter {
+    pub fn display_label(&self) -> String {
+        format!("{} ({})", self.name, self.ip)
+    }
+}
+
+fn adapter_sort_rank(a: &NetworkAdapter) -> (u8, String) {
+    let low = a.name.to_ascii_lowercase();
+    let is_vpn = low.contains("zerotier")
+        || low.contains("radmin")
+        || low.contains("tailscale")
+        || low.contains("hamachi")
+        || low.contains("wireguard")
+        || low.starts_with("zt")
+        || a.ip.starts_with("26.")
+        || a.ip.starts_with("100.");
+    let rank = if is_vpn {
+        0
+    } else if a.ip.starts_with("192.168.") || a.ip.starts_with("10.") || a.ip.starts_with("172.") {
+        1
+    } else {
+        2
+    };
+    (rank, low)
+}
+
+/// Detects active IPv4 network adapters (VPNs like ZeroTier / Radmin prioritized first).
+pub fn detect_network_adapters() -> Vec<NetworkAdapter> {
+    let mut out: Vec<NetworkAdapter> = Vec::new();
+
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps = "Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^(127\\.|169\\.254\\.)' } | ForEach-Object { \"$($_.InterfaceAlias)|$($_.IPAddress)\" }";
+        if let Ok(res) = Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&res.stdout);
+            for line in text.lines() {
+                if let Some((name, ip)) = line.trim().split_once('|') {
+                    let name = name.trim();
+                    let ip = ip.trim();
+                    if !name.is_empty()
+                        && !ip.is_empty()
+                        && !out.iter().any(|e| e.name == name && e.ip == ip)
+                    {
+                        out.push(NetworkAdapter {
+                            name: name.to_owned(),
+                            ip: ip.to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        if let Ok(res) = Command::new("ip").args(["-4", "-o", "addr", "show"]).output() {
+            let text = String::from_utf8_lossy(&res.stdout);
+            for line in text.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                // Format: "2: eth0    inet 192.168.1.10/24 ..."
+                if parts.len() >= 4 && parts[2] == "inet" {
+                    let iface = parts[1].trim_end_matches(':');
+                    let ip = parts[3].split('/').next().unwrap_or("");
+                    if iface != "lo"
+                        && !ip.starts_with("127.")
+                        && !ip.starts_with("169.254.")
+                        && !ip.is_empty()
+                        && !out.iter().any(|e| e.name == iface && e.ip == ip)
+                    {
+                        out.push(NetworkAdapter {
+                            name: iface.to_owned(),
+                            ip: ip.to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if out.is_empty() {
+        let fallback = detect_radmin_or_lan_ip();
+        if !fallback.is_empty() {
+            out.push(NetworkAdapter {
+                name: "Default".into(),
+                ip: fallback,
+            });
+        }
+    }
+
+    out.sort_by_key(adapter_sort_rank);
+    out
+}
+
+/// Opens multiplayer firewall ports (Windows UAC PowerShell; Linux returns instructions).
+/// On Windows, also prioritizes the selected network adapter's IPv4 metric (`5`) so XeLan
+/// binds to the chosen VPN/LAN interface.
+pub fn open_firewall_ports(
+    matching_port: u16,
+    relay_port: u16,
+    preferred_adapter: Option<&str>,
+) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let metric_cmd = if let Some(alias) = preferred_adapter.filter(|s| !s.trim().is_empty()) {
+            let safe = alias.replace('\'', "''");
+            format!(
+                "Get-NetIPInterface -AddressFamily IPv4 | Where-Object {{ $_.InterfaceAlias -match 'ZeroTier|Radmin|Tailscale|Hamachi' }} | Set-NetIPInterface -InterfaceMetric 50 -ErrorAction SilentlyContinue; \
+                 Set-NetIPInterface -InterfaceAlias '{safe}' -AddressFamily IPv4 -InterfaceMetric 5 -ErrorAction SilentlyContinue"
+            )
+        } else {
+            "Get-NetIPInterface -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -match 'ZeroTier|Radmin' } | Set-NetIPInterface -InterfaceMetric 5 -ErrorAction SilentlyContinue".into()
+        };
         let ps_cmd = format!(
             "New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer TCP' -Direction Inbound -Protocol TCP -LocalPort {matching_port} -Action Allow -ErrorAction SilentlyContinue; \
              New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer UDP' -Direction Inbound -Protocol UDP -LocalPort {relay_port},32410,32411,32420 -Action Allow -ErrorAction SilentlyContinue; \
-             Get-NetIPInterface -AddressFamily IPv4 | Where-Object {{ $_.InterfaceAlias -match 'ZeroTier|Radmin' }} | Set-NetIPInterface -InterfaceMetric 5 -ErrorAction SilentlyContinue"
+             {metric_cmd}"
         );
         let wrapper = format!(
             "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command \"{ps_cmd}\"'"
@@ -1593,10 +1713,11 @@ pub fn open_firewall_ports(matching_port: u16, relay_port: u16) -> Result<String
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &wrapper])
             .spawn()
             .map_err(|e| format!("Failed to open Firewall UAC prompt: {e}"))?;
-        Ok("Firewall & VPN Metric (5) UAC prompt launched — accept to apply.".into())
+        Ok("Firewall & Adapter Metric (5) UAC prompt launched — accept to apply.".into())
     }
     #[cfg(not(windows))]
     {
+        let _ = preferred_adapter;
         Ok(format!(
             "Linux Firewall: run `sudo ufw allow {matching_port}/tcp && sudo ufw allow {relay_port},32410,32411,32420/udp`"
         ))
