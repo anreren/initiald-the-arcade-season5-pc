@@ -2,6 +2,11 @@
 //! - Issue #23 mid-race anti-tamper fixes (`+0x0e8a1`, `+0x1c54c`, `+0x2876f`)
 //! - `SteerBrake` = 0% (`+0x27345`: `xorps xmm0, xmm0; nop*5`), eliminating steering speed loss
 //!   while keeping Turn Authority = 100% and Drift/Corner Grip = 100% (pure arcade feel).
+//! - Missing `.CRT$XCU` static initializers (`+0x01060`, `+0x01180`): the Scylla-dumped
+//!   `IndRun.dll` has its PE entry point set directly to user `DllMain` (`+0x01650`), skipping
+//!   `_DllMainCRTStartup` / `_initterm`. As a result, the `.bss` state-machine tables at
+//!   `+0x21c570` and `+0x21c630` (`OnlineBattleJudge`) stay zeroed, causing Online Battle races
+//!   to hang forever after crossing the finish line.
 
 use std::thread;
 use std::time::Duration;
@@ -15,6 +20,9 @@ use windows_sys::Win32::System::Memory::{
 const SET_STEER_RVA: usize = 0x5efe0;
 const INPUT_PTR_RVA: usize = 0x21c718;
 const STEER_BRAKE_RVA: usize = 0x27345; // f3 0f 10 80 20 03 00 00 (movss xmm0, [rax+0x320])
+const CRT_INIT_STATE_TABLE_1_RVA: usize = 0x01060; // populates .bss table at +0x21c570
+const CRT_INIT_JUDGE_TABLE_RVA: usize = 0x01180; // populates OnlineBattleJudge table at +0x21c630
+const JUDGE_STATE1_UPDATE_RVA: usize = 0x21c660; // non-zero once +0x01180 has run
 
 pub fn spawn_indrun_patch_thread() {
     let _ = thread::Builder::new()
@@ -38,6 +46,22 @@ pub fn spawn_indrun_patch_thread() {
                                 base + STEER_BRAKE_RVA,
                                 &[0x0F, 0x57, 0xC0, 0x90, 0x90, 0x90, 0x90, 0x90],
                             );
+
+                            // 3) Run skipped `.CRT$XCU` pure leaf static initializers if `.bss`
+                            //    `OnlineBattleJudge` state table is still zeroed.
+                            if readable(base + JUDGE_STATE1_UPDATE_RVA, 8)
+                                && *(base as *const u64).byte_add(JUDGE_STATE1_UPDATE_RVA) == 0
+                            {
+                                let init1: extern "C" fn() =
+                                    std::mem::transmute(base + CRT_INIT_STATE_TABLE_1_RVA);
+                                let init_judge: extern "C" fn() =
+                                    std::mem::transmute(base + CRT_INIT_JUDGE_TABLE_RVA);
+                                init1();
+                                init_judge();
+                                crate::server_config::log_line(
+                                    "indrun: initialized skipped .CRT$XCU state tables (+0x1060, +0x1180)",
+                                );
+                            }
                         }
                         break;
                     }

@@ -12,7 +12,7 @@
 //!    observed peer `IP:Port` for Radmin VPN P2P holepunching, and relaying datagrams between
 //!    room peers as fallback.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,6 +40,10 @@ const CMD_ROOM_IN_REQ: u16 = 2000; // 0x07d0: Client -> Relay (payload = RoomNam
 const CMD_ROOM_IN_RES: u16 = 2001; // 0x07d1: Relay -> Client (triggers RoomIn::OnRecv)
 const CMD_WAN_IP_REQ: u16 = 2010;  // 0x07da: Client -> Relay (request room peers' WAN IP:Port)
 const CMD_WAN_IP_RES: u16 = 2011;  // 0x07db: Relay -> Client (payload = "<sid>,<ip>,<port>,...")
+
+// Inner INDTA game handler IDs (parsed in HandlerManager::OnRecv at RVA 0x7d83b0):
+// 6-byte magic ("INDTA\0") + 3 bytes + u32 LE sender_session_id + u32 LE handler_id.
+const HANDLER_BINARY: u32 = 2004;  // 0x07d4: IndRun in-race car telemetry (MV\xb4) — peer-to-peer only, never echo to self!
 
 const RELAY_HEADER_LEN: usize = 16;
 const PEER_TTL: Duration = Duration::from_secs(90);
@@ -84,7 +88,7 @@ struct RelayPeer {
     session_id: u32,
     room_name: Option<String>,
     last_seen: Instant,
-    logged_data: bool,
+    seen_handlers: HashSet<u32>,
 }
 
 #[derive(Debug)]
@@ -187,7 +191,7 @@ impl RelayState {
                         session_id: sid,
                         room_name: None,
                         last_seen: now,
-                        logged_data: false,
+                        seen_handlers: HashSet::new(),
                     },
                 );
                 log_line(&format!("relay: SYN from {src} -> assigned session_id={sid}"));
@@ -236,7 +240,7 @@ impl RelayState {
                     session_id: sid,
                     room_name: None,
                     last_seen: now,
-                    logged_data: false,
+                    seen_handlers: HashSet::new(),
                 },
             );
             sid
@@ -353,6 +357,11 @@ impl RelayState {
         }
 
         // 6. Game / Relay Data (command_id == 1000 / 0x03e8) or any other command
+        let inner_handler_id = if hdr.command_id == CMD_DATA {
+            parse_inner_handler_id(payload)
+        } else {
+            None
+        };
         if hdr.command_id != CMD_DATA {
             log_line(&format!(
                 "relay: forwarding unknown cmd={} flag=0x{:02x} from {src} (sid={sender_sid}, len={})",
@@ -361,10 +370,11 @@ impl RelayState {
                 payload.len()
             ));
         } else if let Some(p) = self.peers_by_addr.get_mut(&src) {
-            if !p.logged_data {
-                p.logged_data = true;
+            let log_key = inner_handler_id.unwrap_or(0);
+            if p.seen_handlers.insert(log_key) {
                 log_line(&format!(
-                    "relay: first CMD_DATA from {src} (sid={sender_sid}, flag=0x{:02x}, seq={}, len={})",
+                    "relay: first CMD_DATA handler={} from {src} (sid={sender_sid}, flag=0x{:02x}, seq={}, len={})",
+                    log_key,
                     hdr.flag_lo,
                     hdr.seq_no,
                     payload.len()
@@ -390,15 +400,22 @@ impl RelayState {
         let mut fwd = pkt.to_vec();
         fwd[0] &= !FLAG_RELIABLE;
 
-        // Broadcast to ALL peers in the same room (including sender):
-        // SEGA's RoomEntry handler (RVA 0x7dcd74 -> 0x750b70) only advances once its
-        // member map reaches `matching_players` (2), and never inserts self_session_id
-        // locally — it expects the Relay Server's room broadcast to echo back to self too.
+        // Broadcast to peers in the same room:
+        // - Lobby/sync handlers (RoomEntry 1001, CourseSelect 2001, GameSync 2002, ResultSync 2005,
+        //   PlayerInfoSync 2006, etc.) expect room-wide broadcast INCLUDING sender (RoomEntry's
+        //   AddMember at RVA 0x750b70 only reaches `matching_players` when echoed back to self).
+        // - In-race IndRun telemetry (FGameBinaryHandler = 2004 / 0x07d4) is peer-to-peer only:
+        //   FGameBinaryHandler::OnRecv (RVA 0x7d94a0) does not filter sender_session_id, so echoing
+        //   a player's own MV\xb4 telemetry back to self feeds local ActorID packets into IndRun.
+        let echo_to_self = inner_handler_id != Some(HANDLER_BINARY);
         let sender_room = self
             .peers_by_addr
             .get(&src)
             .and_then(|p| p.room_name.clone());
         for (dst_addr, peer) in &self.peers_by_addr {
+            if !echo_to_self && *dst_addr == src {
+                continue;
+            }
             let same_room = match (&sender_room, &peer.room_name) {
                 (Some(a), Some(b)) => a == b,
                 _ => true,
@@ -409,6 +426,27 @@ impl RelayState {
         }
         out
     }
+}
+
+/// Extracts the inner `handler_id` (u32 LE) from a `CMD_DATA` (`1000`) `INDTA` game payload.
+/// Layout verified in `FRelaySession::DispatchToHandler` (RVA 0x7dd103, `TArray<uint8>` 4-byte
+/// length prefix) + `HandlerManager::OnRecv` (RVA 0x7d83b0):
+/// `[0..4]` = `TArray` len, `[4..10]` = `"INDTA\0"`, `[10..13]` = 3 header bytes,
+/// `[13..17]` = `sender_session_id`, `[17..21]` = `handler_id` (u32 LE).
+fn parse_inner_handler_id(payload: &[u8]) -> Option<u32> {
+    let base = if payload.len() >= 21 && &payload[4..9] == b"INDTA" {
+        4
+    } else if payload.len() >= 17 && &payload[..5] == b"INDTA" {
+        0
+    } else {
+        return None;
+    };
+    Some(u32::from_le_bytes([
+        payload[base + 13],
+        payload[base + 14],
+        payload[base + 15],
+        payload[base + 16],
+    ]))
 }
 
 fn extract_room_name(payload: &[u8]) -> String {
@@ -620,7 +658,29 @@ mod tests {
             assert_eq!(&bytes[RELAY_HEADER_LEN..], b"hello_opponent");
         }
 
-        // 5. UTF-16LE RoomIn payload extracts clean room name
+        // 5. In-race Binary Handler (2004 / 0x07d4) is forwarded ONLY to remote peers (not echoed to sender)
+        let mut bin_payload = Vec::new();
+        bin_payload.extend_from_slice(&21u32.to_le_bytes()); // TArray<uint8> length prefix
+        bin_payload.extend_from_slice(b"INDTA\0");
+        bin_payload.extend_from_slice(&[0x00, 0x01, 0x00]);
+        bin_payload.extend_from_slice(&1u32.to_le_bytes()); // sender_session_id = 1
+        bin_payload.extend_from_slice(&HANDLER_BINARY.to_le_bytes()); // handler_id = 2004
+        bin_payload.extend_from_slice(&[0x4d, 0x56, 0xb4, 0x00]); // MV\xb4 telemetry
+        assert_eq!(parse_inner_handler_id(&bin_payload), Some(HANDLER_BINARY));
+        let bin_pkt = RelayHeader {
+            flag_lo: 0,
+            flag_hi: 0,
+            session_id: 1,
+            seq_no: 5,
+            ack_seq_no: 1,
+            command_id: CMD_DATA,
+        }
+        .encode(&bin_payload);
+        let bin_fwd = state.handle_packet(&bin_pkt, host_addr, now);
+        assert_eq!(bin_fwd.len(), 1);
+        assert_eq!(bin_fwd[0].0, peer_addr);
+
+        // 6. UTF-16LE RoomIn payload extracts clean room name
         let utf16_room: Vec<u8> = std::iter::once(0x22u8)
             .chain("idac_room_0002\0".bytes().flat_map(|b| [b, 0]))
             .collect();
