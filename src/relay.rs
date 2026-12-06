@@ -84,6 +84,7 @@ struct RelayPeer {
     session_id: u32,
     room_name: Option<String>,
     last_seen: Instant,
+    logged_data: bool,
 }
 
 #[derive(Debug)]
@@ -186,6 +187,7 @@ impl RelayState {
                         session_id: sid,
                         room_name: None,
                         last_seen: now,
+                        logged_data: false,
                     },
                 );
                 log_line(&format!("relay: SYN from {src} -> assigned session_id={sid}"));
@@ -234,6 +236,7 @@ impl RelayState {
                     session_id: sid,
                     room_name: None,
                     last_seen: now,
+                    logged_data: false,
                 },
             );
             sid
@@ -357,6 +360,16 @@ impl RelayState {
                 hdr.flag_lo,
                 payload.len()
             ));
+        } else if let Some(p) = self.peers_by_addr.get_mut(&src) {
+            if !p.logged_data {
+                p.logged_data = true;
+                log_line(&format!(
+                    "relay: first CMD_DATA from {src} (sid={sender_sid}, flag=0x{:02x}, seq={}, len={})",
+                    hdr.flag_lo,
+                    hdr.seq_no,
+                    payload.len()
+                ));
+            }
         }
         if (hdr.flag_lo & FLAG_RELIABLE) != 0 {
             let ack = RelayHeader {
@@ -370,6 +383,12 @@ impl RelayState {
             .encode(&[]);
             out.push((src, ack));
         }
+
+        // Clear FLAG_RELIABLE (0x08) on forwarded packets so the receiving FRelaySession
+        // delivers immediately to DispatchToHandler (RVA 0x7dd51a -> 0x7dd635) instead of
+        // stalling in its per-connection seq_no reorder buffer waiting for sender's earlier seqs.
+        let mut fwd = pkt.to_vec();
+        fwd[0] &= !FLAG_RELIABLE;
 
         // Forward packet to all other peers in the same room (or all other peers if room unset)
         let sender_room = self
@@ -385,7 +404,7 @@ impl RelayState {
                 _ => true,
             };
             if same_room {
-                out.push((*dst_addr, pkt.to_vec()));
+                out.push((*dst_addr, fwd.clone()));
             }
         }
         out
@@ -393,14 +412,22 @@ impl RelayState {
 }
 
 fn extract_room_name(payload: &[u8]) -> String {
-    let text = String::from_utf8_lossy(payload);
-    if let Some(pos) = text.find("idac_room_") {
-        return text[pos..]
+    // Payload may be UTF-16LE FString (e.g. length byte + "i\0d\0a\0c\0_\0r\0o\0o\0m\0_...")
+    // or ASCII/UTF-8, so strip NUL bytes first before locating "idac_room_".
+    let compact: String = payload
+        .iter()
+        .copied()
+        .filter(|&b| b != 0)
+        .map(|b| b as char)
+        .collect();
+    if let Some(pos) = compact.find("idac_room_") {
+        return compact[pos..]
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
             .collect();
     }
-    text.chars()
+    compact
+        .chars()
         .filter(|c| c.is_ascii_graphic())
         .collect()
 }
@@ -569,9 +596,9 @@ mod tests {
             "1,192.168.194.38,50011,"
         );
 
-        // 4. Data packet (1000) from Host -> forwarded to Client
+        // 4. Reliable Data packet (1000, FLAG_RELIABLE) from Host -> ACK to Host + forwarded to Client with FLAG_RELIABLE cleared
         let data_pkt = RelayHeader {
-            flag_lo: 0,
+            flag_lo: FLAG_RELIABLE,
             flag_hi: 0,
             session_id: 1,
             seq_no: 4,
@@ -580,8 +607,19 @@ mod tests {
         }
         .encode(b"hello_opponent");
         let fwd = state.handle_packet(&data_pkt, host_addr, now);
-        assert_eq!(fwd.len(), 1);
-        assert_eq!(fwd[0].0, peer_addr);
-        assert_eq!(fwd[0].1, data_pkt);
+        assert_eq!(fwd.len(), 2);
+        assert_eq!(fwd[0].0, host_addr);
+        assert_eq!(RelayHeader::parse(&fwd[0].1).unwrap().flag_lo, FLAG_ACK);
+        assert_eq!(fwd[1].0, peer_addr);
+        let fwd_hdr = RelayHeader::parse(&fwd[1].1).unwrap();
+        assert_eq!(fwd_hdr.flag_lo, 0);
+        assert_eq!(fwd_hdr.command_id, CMD_DATA);
+        assert_eq!(&fwd[1].1[RELAY_HEADER_LEN..], b"hello_opponent");
+
+        // 5. UTF-16LE RoomIn payload extracts clean room name
+        let utf16_room: Vec<u8> = std::iter::once(0x22u8)
+            .chain("idac_room_0002\0".bytes().flat_map(|b| [b, 0]))
+            .collect();
+        assert_eq!(extract_room_name(&utf16_room), "idac_room_0002");
     }
 }
