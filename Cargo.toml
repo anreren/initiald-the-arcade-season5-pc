@@ -1,6 +1,6 @@
 [package]
 name = "initiald-the-arcade-season5-pc"
-version = "0.3.14"
+version = "0.3.15"
 edition = "2021"
 description = "IDACS5 PC — Native PC patches (IndRun #23 + SteerBrake=0) & Embedded Offline Server for Initial D THE ARCADE Season 5"
 

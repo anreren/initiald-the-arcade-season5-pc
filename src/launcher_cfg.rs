@@ -521,14 +521,36 @@ impl GraphicsConfig {
     }
 }
 
+fn last_ipv4_octet(ip: &str) -> Option<String> {
+    let parsed: std::net::Ipv4Addr = ip.trim().parse().ok()?;
+    let last = parsed.octets()[3];
+    if last == 0 || last == 255 {
+        return None;
+    }
+    Some(last.to_string())
+}
+
 /// Generates WAL `userprofiles/alls/initial-d-the-arcade-season-5.yaml` override content.
+/// - `WAL_ALLS_DIPSW`: bit 0 (`dipsw1`) = Server (`1` for Seat 1 only, `0` for Clients Seat 2..4);
+///   bits 3..4 (`dipsw4`, `dipsw5`) = Seat index (`00`=1, `01`=2, `10`=3, `11`=4).
+/// - `WAL_ALLS_HOST` (`addrsuffix`): uses the local VPN/LAN IP's last octet when available so
+///   ZeroTier / Radmin In-Store matches each player's real adapter suffix.
 pub fn build_wal_userprofile_yaml(gfx: &GraphicsConfig, srv: &ServerConfig) -> String {
-    let (dipsw, host_octet) = match srv.cabinet_seat {
+    let (dipsw, default_octet) = match srv.cabinet_seat {
         1 => ("03", "6"),
-        2 => ("0B", "7"),
-        3 => ("13", "8"),
-        4 => ("1B", "9"),
+        2 => ("0A", "7"),
+        3 => ("12", "8"),
+        4 => ("1A", "9"),
         _ => ("07", "5"),
+    };
+    let host_octet = if srv.cabinet_seat == 1 {
+        last_ipv4_octet(&srv.host_ip)
+            .or_else(|| last_ipv4_octet(&detect_radmin_or_lan_ip()))
+            .unwrap_or_else(|| default_octet.to_owned())
+    } else if srv.cabinet_seat >= 2 {
+        last_ipv4_octet(&detect_radmin_or_lan_ip()).unwrap_or_else(|| default_octet.to_owned())
+    } else {
+        default_octet.to_owned()
     };
     let mut args = vec![
         "launch=Cabinet".to_owned(),
@@ -1561,7 +1583,8 @@ pub fn open_firewall_ports(matching_port: u16, relay_port: u16) -> Result<String
     {
         let ps_cmd = format!(
             "New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer TCP' -Direction Inbound -Protocol TCP -LocalPort {matching_port} -Action Allow -ErrorAction SilentlyContinue; \
-             New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer UDP' -Direction Inbound -Protocol UDP -LocalPort {relay_port},32410,32411,32420 -Action Allow -ErrorAction SilentlyContinue"
+             New-NetFirewallRule -DisplayName 'IDACS5 PC Multiplayer UDP' -Direction Inbound -Protocol UDP -LocalPort {relay_port},32410,32411,32420 -Action Allow -ErrorAction SilentlyContinue; \
+             Get-NetIPInterface -AddressFamily IPv4 | Where-Object {{ $_.InterfaceAlias -match 'ZeroTier|Radmin' }} | Set-NetIPInterface -InterfaceMetric 5 -ErrorAction SilentlyContinue"
         );
         let wrapper = format!(
             "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command \"{ps_cmd}\"'"
@@ -1570,7 +1593,7 @@ pub fn open_firewall_ports(matching_port: u16, relay_port: u16) -> Result<String
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &wrapper])
             .spawn()
             .map_err(|e| format!("Failed to open Firewall UAC prompt: {e}"))?;
-        Ok("Firewall UAC prompt launched (accept to allow multiplayer ports).".into())
+        Ok("Firewall & VPN Metric (5) UAC prompt launched — accept to apply.".into())
     }
     #[cfg(not(windows))]
     {
@@ -1691,8 +1714,8 @@ mod tests {
         srv.cabinet_seat = 2;
 
         let yaml = build_wal_userprofile_yaml(&gfx, &srv);
-        assert!(yaml.contains("WAL_ALLS_DIPSW: \"0B\""));
-        assert!(yaml.contains("WAL_ALLS_HOST: \"7\""));
+        assert!(yaml.contains("WAL_ALLS_DIPSW: \"0A\""));
+        assert!(yaml.contains("WAL_ALLS_HOST: \""));
         assert!(yaml.contains("-ResX=1920, -ResY=1080"));
 
         let xelan = build_xelan_ta_ini(&srv).unwrap();
