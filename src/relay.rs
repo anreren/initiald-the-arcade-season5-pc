@@ -17,15 +17,29 @@ use std::net::{SocketAddr, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::server_config::{DEFAULT_ECHO1_PORT, DEFAULT_ECHO2_PORT, log_line};
+use crate::server_config::{DEFAULT_ECHO1_PORT, DEFAULT_ECHO2_PORT, get_server_config, log_line};
 
-// Verified from FRelayConnectionHandler::CheckSystemPacket (RVA 0x7c08bc & 0x7c0975):
+// Verified from FRelayConnectionHandler::CheckSystemPacket (RVA 0x7c08bc & 0x7c0975)
+// and FRelaySession::DispatchToHandler (RVA 0x7dd069 & 0x7dd51a):
 // - bit 0 (0x01) = SYN
 // - bit 1 (0x02) = ACK  (SYN+ACK = 0x03 -> `and al, 3; cmp al, 3`)
 // - bit 2 (0x04) = FIN  (`shr al, 2; test al, 1`)
+// - bit 3 (0x08) = RELIABLE (ordered seq_no delivery)
 const FLAG_SYN: u8 = 0x01;
+const FLAG_ACK: u8 = 0x02;
 const FLAG_SYN_ACK: u8 = 0x03;
 const FLAG_FIN: u8 = 0x04;
+const FLAG_RELIABLE: u8 = 0x08;
+
+// Verified from FRelaySession::DispatchToHandler (RVA 0x7dd069..0x7dd0b8),
+// FRelayRoomInHandler::GetID (0x7c8e60 -> 0x7d0) & FRelayWanIPHandler::GetID (0x7c8e70 -> 0x7da):
+// Bytes [14..16] of the 16-byte big-endian header are `command_id` (u16 BE), NOT payload_len!
+const CMD_SYSTEM: u16 = 0;
+const CMD_DATA: u16 = 1000;        // 0x03e8: Game / OpponentCheck / Latency / P2P Judge / Race data
+const CMD_ROOM_IN_REQ: u16 = 2000; // 0x07d0: Client -> Relay (payload = RoomName ASCII)
+const CMD_ROOM_IN_RES: u16 = 2001; // 0x07d1: Relay -> Client (triggers RoomIn::OnRecv)
+const CMD_WAN_IP_REQ: u16 = 2010;  // 0x07da: Client -> Relay (request room peers' WAN IP:Port)
+const CMD_WAN_IP_RES: u16 = 2011;  // 0x07db: Relay -> Client (payload = "<sid>,<ip>,<port>,...")
 
 const RELAY_HEADER_LEN: usize = 16;
 const PEER_TTL: Duration = Duration::from_secs(90);
@@ -79,8 +93,7 @@ struct RelayHeader {
     session_id: u32,
     seq_no: u32,
     ack_seq_no: u32,
-    #[allow(dead_code)]
-    payload_len: u16,
+    command_id: u16,
 }
 
 impl RelayHeader {
@@ -94,7 +107,7 @@ impl RelayHeader {
             session_id: u32::from_be_bytes([pkt[2], pkt[3], pkt[4], pkt[5]]),
             seq_no: u32::from_be_bytes([pkt[6], pkt[7], pkt[8], pkt[9]]),
             ack_seq_no: u32::from_be_bytes([pkt[10], pkt[11], pkt[12], pkt[13]]),
-            payload_len: u16::from_be_bytes([pkt[14], pkt[15]]),
+            command_id: u16::from_be_bytes([pkt[14], pkt[15]]),
         })
     }
 
@@ -105,10 +118,291 @@ impl RelayHeader {
         out.extend_from_slice(&self.session_id.to_be_bytes());
         out.extend_from_slice(&self.seq_no.to_be_bytes());
         out.extend_from_slice(&self.ack_seq_no.to_be_bytes());
-        out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        out.extend_from_slice(&self.command_id.to_be_bytes());
         out.extend_from_slice(payload);
         out
     }
+}
+
+struct RelayState {
+    host_ip: String,
+    peers_by_addr: HashMap<SocketAddr, RelayPeer>,
+    next_session_id: u32,
+}
+
+impl RelayState {
+    fn new(host_ip: String) -> Self {
+        Self {
+            host_ip,
+            peers_by_addr: HashMap::new(),
+            next_session_id: 1,
+        }
+    }
+
+    fn prune_stale(&mut self, now: Instant) {
+        self.peers_by_addr
+            .retain(|_, p| now.duration_since(p.last_seen) <= PEER_TTL);
+    }
+
+    fn format_peer_ip(&self, addr: &SocketAddr) -> String {
+        if addr.ip().is_loopback() && !self.host_ip.trim().is_empty() {
+            self.host_ip.trim().to_string()
+        } else {
+            addr.ip().to_string()
+        }
+    }
+
+    fn handle_packet(
+        &mut self,
+        pkt: &[u8],
+        src: SocketAddr,
+        now: Instant,
+    ) -> Vec<(SocketAddr, Vec<u8>)> {
+        let mut out = Vec::new();
+
+        let Some(hdr) = RelayHeader::parse(pkt) else {
+            // Raw non-header datagram: forward to all other known peers
+            for dst_addr in self.peers_by_addr.keys() {
+                if *dst_addr != src {
+                    out.push((*dst_addr, pkt.to_vec()));
+                }
+            }
+            return out;
+        };
+
+        let payload = &pkt[RELAY_HEADER_LEN..];
+
+        // 1. SYN handshake -> assign session_id and reply SYN+ACK (flag 0x03)
+        if (hdr.flag_lo & FLAG_SYN) != 0 && (hdr.flag_lo & FLAG_FIN) == 0 {
+            let sid = if let Some(existing) = self.peers_by_addr.get_mut(&src) {
+                existing.last_seen = now;
+                existing.session_id
+            } else {
+                let sid = self.next_session_id;
+                self.next_session_id = self.next_session_id.wrapping_add(1).max(1);
+                self.peers_by_addr.insert(
+                    src,
+                    RelayPeer {
+                        session_id: sid,
+                        room_name: None,
+                        last_seen: now,
+                    },
+                );
+                log_line(&format!("relay: SYN from {src} -> assigned session_id={sid}"));
+                sid
+            };
+
+            let reply = RelayHeader {
+                flag_lo: FLAG_SYN_ACK,
+                flag_hi: 0,
+                session_id: sid,
+                seq_no: 1,
+                ack_seq_no: hdr.seq_no,
+                command_id: CMD_SYSTEM,
+            }
+            .encode(&[]);
+            out.push((src, reply));
+            return out;
+        }
+
+        // 2. FIN -> remove peer
+        if (hdr.flag_lo & FLAG_FIN) != 0 {
+            if let Some(removed) = self.peers_by_addr.remove(&src) {
+                log_line(&format!(
+                    "relay: FIN from {src} (session_id={})",
+                    removed.session_id
+                ));
+            }
+            return out;
+        }
+
+        // Ensure peer is registered even if first packet wasn't SYN
+        let sender_sid = if let Some(p) = self.peers_by_addr.get_mut(&src) {
+            p.last_seen = now;
+            p.session_id
+        } else {
+            let sid = if hdr.session_id != 0 {
+                hdr.session_id
+            } else {
+                let s = self.next_session_id;
+                self.next_session_id = self.next_session_id.wrapping_add(1).max(1);
+                s
+            };
+            self.peers_by_addr.insert(
+                src,
+                RelayPeer {
+                    session_id: sid,
+                    room_name: None,
+                    last_seen: now,
+                },
+            );
+            sid
+        };
+
+        // 3. System / KeepAlive packets (command_id == 0)
+        if hdr.command_id == CMD_SYSTEM {
+            // Pure ACK from client -> just refresh last_seen; don't ping-pong ACKs.
+            if (hdr.flag_lo & FLAG_ACK) != 0 && payload.is_empty() {
+                return out;
+            }
+            // KeepAlive / ping -> reply FLAG_ACK so FRelayConnectionHandler::CheckSystemPacket
+            // refreshes its ACK timestamp and never triggers "Relay Ack Not Archievement."
+            let ack = RelayHeader {
+                flag_lo: FLAG_ACK,
+                flag_hi: 0,
+                session_id: sender_sid,
+                seq_no: 0,
+                ack_seq_no: hdr.seq_no,
+                command_id: CMD_SYSTEM,
+            }
+            .encode(&[]);
+            out.push((src, ack));
+            return out;
+        }
+
+        // 4. RoomIn request (command_id == 2000 / 0x07d0)
+        if hdr.command_id == CMD_ROOM_IN_REQ {
+            let room = extract_room_name(payload);
+            if !room.is_empty() {
+                if let Some(p) = self.peers_by_addr.get_mut(&src) {
+                    if p.room_name.as_deref() != Some(room.as_str()) {
+                        log_line(&format!(
+                            "relay: RoomIn from {src} (sid={sender_sid}) room={room}"
+                        ));
+                        p.room_name = Some(room);
+                    }
+                }
+            }
+            // Refresh FRelayConnectionHandler ACK timer
+            let ack = RelayHeader {
+                flag_lo: FLAG_ACK,
+                flag_hi: 0,
+                session_id: sender_sid,
+                seq_no: 0,
+                ack_seq_no: hdr.seq_no,
+                command_id: CMD_SYSTEM,
+            }
+            .encode(&[]);
+            out.push((src, ack));
+
+            // Send RoomIn response (command_id == 2001 / 0x07d1, flags=0 -> triggers RoomIn::OnRecv)
+            let res = RelayHeader {
+                flag_lo: 0,
+                flag_hi: 0,
+                session_id: sender_sid,
+                seq_no: 0,
+                ack_seq_no: hdr.seq_no,
+                command_id: CMD_ROOM_IN_RES,
+            }
+            .encode(&[]);
+            out.push((src, res));
+            return out;
+        }
+
+        // 5. WanIP request (command_id == 2010 / 0x07da)
+        // FRelayWanIPHandler::OnRecv parses comma-separated triplets WITH trailing comma:
+        // "<sid>,<ip>,<port>,<sid2>,<ip2>,<port2>,"
+        if hdr.command_id == CMD_WAN_IP_REQ {
+            let sender_room = self
+                .peers_by_addr
+                .get(&src)
+                .and_then(|p| p.room_name.clone());
+            let mut wan_list = String::new();
+            for (peer_addr, peer) in &self.peers_by_addr {
+                if *peer_addr == src {
+                    continue;
+                }
+                let same_room = match (&sender_room, &peer.room_name) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                };
+                if same_room {
+                    let ip = self.format_peer_ip(peer_addr);
+                    wan_list.push_str(&format!("{},{},{},", peer.session_id, ip, peer_addr.port()));
+                }
+            }
+            log_line(&format!(
+                "relay: WanIP req from {src} (sid={sender_sid}) -> \"{wan_list}\""
+            ));
+
+            let ack = RelayHeader {
+                flag_lo: FLAG_ACK,
+                flag_hi: 0,
+                session_id: sender_sid,
+                seq_no: 0,
+                ack_seq_no: hdr.seq_no,
+                command_id: CMD_SYSTEM,
+            }
+            .encode(&[]);
+            out.push((src, ack));
+
+            let res = RelayHeader {
+                flag_lo: 0,
+                flag_hi: 0,
+                session_id: sender_sid,
+                seq_no: 0,
+                ack_seq_no: hdr.seq_no,
+                command_id: CMD_WAN_IP_RES,
+            }
+            .encode(wan_list.as_bytes());
+            out.push((src, res));
+            return out;
+        }
+
+        // 6. Game / Relay Data (command_id == 1000 / 0x03e8) or any other command
+        if hdr.command_id != CMD_DATA {
+            log_line(&format!(
+                "relay: forwarding unknown cmd={} flag=0x{:02x} from {src} (sid={sender_sid}, len={})",
+                hdr.command_id,
+                hdr.flag_lo,
+                payload.len()
+            ));
+        }
+        if (hdr.flag_lo & FLAG_RELIABLE) != 0 {
+            let ack = RelayHeader {
+                flag_lo: FLAG_ACK,
+                flag_hi: 0,
+                session_id: sender_sid,
+                seq_no: 0,
+                ack_seq_no: hdr.seq_no,
+                command_id: CMD_SYSTEM,
+            }
+            .encode(&[]);
+            out.push((src, ack));
+        }
+
+        // Forward packet to all other peers in the same room (or all other peers if room unset)
+        let sender_room = self
+            .peers_by_addr
+            .get(&src)
+            .and_then(|p| p.room_name.clone());
+        for (dst_addr, peer) in &self.peers_by_addr {
+            if *dst_addr == src {
+                continue;
+            }
+            let same_room = match (&sender_room, &peer.room_name) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            };
+            if same_room {
+                out.push((*dst_addr, pkt.to_vec()));
+            }
+        }
+        out
+    }
+}
+
+fn extract_room_name(payload: &[u8]) -> String {
+    let text = String::from_utf8_lossy(payload);
+    if let Some(pos) = text.find("idac_room_") {
+        return text[pos..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+    }
+    text.chars()
+        .filter(|c| c.is_ascii_graphic())
+        .collect()
 }
 
 /// Spawns the embedded UDP Relay Server on `0.0.0.0:<relay_port>` (Host mode only).
@@ -130,13 +424,13 @@ fn run_relay_loop(relay_port: u16) {
     let _ = sock.set_read_timeout(Some(Duration::from_millis(500)));
     log_line(&format!("relay: UDP relay server listening on {bind_addr}"));
 
-    let mut peers_by_addr: HashMap<SocketAddr, RelayPeer> = HashMap::new();
-    let mut next_session_id: u32 = 1;
+    let host_ip = get_server_config().host_ip;
+    let mut state = RelayState::new(host_ip);
     let mut buf = [0u8; 4096];
 
     loop {
         let now = Instant::now();
-        peers_by_addr.retain(|_, p| now.duration_since(p.last_seen) <= PEER_TTL);
+        state.prune_stale(now);
 
         let (n, src) = match sock.recv_from(&mut buf) {
             Ok(v) => v,
@@ -145,119 +439,9 @@ fn run_relay_loop(relay_port: u16) {
         if n == 0 {
             continue;
         }
-        let pkt = &buf[..n];
 
-        if let Some(hdr) = RelayHeader::parse(pkt) {
-            let payload = &pkt[RELAY_HEADER_LEN..];
-
-            // SYN handshake -> assign session_id and reply SYN+ACK (flag 0x03)
-            if (hdr.flag_lo & FLAG_SYN) != 0 && (hdr.flag_lo & FLAG_FIN) == 0 {
-                let sid = if let Some(existing) = peers_by_addr.get_mut(&src) {
-                    existing.last_seen = now;
-                    existing.session_id
-                } else {
-                    let sid = next_session_id;
-                    next_session_id = next_session_id.wrapping_add(1).max(1);
-                    peers_by_addr.insert(
-                        src,
-                        RelayPeer {
-                            session_id: sid,
-                            room_name: None,
-                            last_seen: now,
-                        },
-                    );
-                    log_line(&format!("relay: SYN from {src} -> assigned session_id={sid}"));
-                    sid
-                };
-
-                let reply = RelayHeader {
-                    flag_lo: FLAG_SYN_ACK,
-                    flag_hi: 0,
-                    session_id: sid,
-                    seq_no: 1,
-                    ack_seq_no: hdr.seq_no,
-                    payload_len: 0,
-                }
-                .encode(&[]);
-                let _ = sock.send_to(&reply, src);
-                continue;
-            }
-
-            // FIN -> remove peer
-            if (hdr.flag_lo & FLAG_FIN) != 0 {
-                if let Some(removed) = peers_by_addr.remove(&src) {
-                    log_line(&format!(
-                        "relay: FIN from {src} (session_id={})",
-                        removed.session_id
-                    ));
-                }
-                continue;
-            }
-
-            // Ensure peer is registered even if first packet wasn't SYN
-            let sender_sid = if let Some(p) = peers_by_addr.get_mut(&src) {
-                p.last_seen = now;
-                p.session_id
-            } else {
-                let sid = if hdr.session_id != 0 {
-                    hdr.session_id
-                } else {
-                    let s = next_session_id;
-                    next_session_id = next_session_id.wrapping_add(1).max(1);
-                    s
-                };
-                peers_by_addr.insert(
-                    src,
-                    RelayPeer {
-                        session_id: sid,
-                        room_name: None,
-                        last_seen: now,
-                    },
-                );
-                sid
-            };
-
-            // Detect room join payload (contains "idac_room_" ASCII/UTF-8)
-            if let Ok(text) = std::str::from_utf8(payload) {
-                if let Some(pos) = text.find("idac_room_") {
-                    let room: String = text[pos..]
-                        .chars()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                        .collect();
-                    if !room.is_empty() {
-                        if let Some(p) = peers_by_addr.get_mut(&src) {
-                            if p.room_name.as_deref() != Some(room.as_str()) {
-                                log_line(&format!(
-                                    "relay: peer {src} (sid={sender_sid}) joined room {room}"
-                                ));
-                                p.room_name = Some(room);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Forward packet to all other peers in the same room (or all other peers if room unset)
-            let sender_room = peers_by_addr.get(&src).and_then(|p| p.room_name.clone());
-            for (dst_addr, peer) in &peers_by_addr {
-                if *dst_addr == src {
-                    continue;
-                }
-                let same_room = match (&sender_room, &peer.room_name) {
-                    (Some(a), Some(b)) => a == b,
-                    _ => true,
-                };
-                if same_room {
-                    let _ = sock.send_to(pkt, dst_addr);
-                }
-            }
-        } else {
-            // Raw non-header datagram: forward to all other known peers
-            for dst_addr in peers_by_addr.keys() {
-                if *dst_addr != src {
-                    let _ = sock.send_to(pkt, dst_addr);
-                }
-            }
+        for (dst, reply) in state.handle_packet(&buf[..n], src, now) {
+            let _ = sock.send_to(&reply, dst);
         }
     }
 }
@@ -298,7 +482,7 @@ mod tests {
             session_id: 0x1234_5678,
             seq_no: 42,
             ack_seq_no: 7,
-            payload_len: 4,
+            command_id: CMD_ROOM_IN_RES,
         };
         let encoded = hdr.encode(b"test");
         let parsed = RelayHeader::parse(&encoded).unwrap();
@@ -306,6 +490,98 @@ mod tests {
         assert_eq!(parsed.session_id, 0x1234_5678);
         assert_eq!(parsed.seq_no, 42);
         assert_eq!(parsed.ack_seq_no, 7);
-        assert_eq!(parsed.payload_len, 4);
+        assert_eq!(parsed.command_id, CMD_ROOM_IN_RES);
+    }
+
+    #[test]
+    fn relay_syn_room_in_wan_ip_and_data_flow() {
+        let now = Instant::now();
+        let mut state = RelayState::new("192.168.194.38".into());
+        let host_addr: SocketAddr = "127.0.0.1:50011".parse().unwrap();
+        let peer_addr: SocketAddr = "192.168.194.214:50011".parse().unwrap();
+
+        // 1. SYN from both peers -> SYN+ACK with unique session_ids
+        let syn = RelayHeader {
+            flag_lo: FLAG_SYN,
+            flag_hi: 0,
+            session_id: 0,
+            seq_no: 1,
+            ack_seq_no: 0,
+            command_id: CMD_SYSTEM,
+        }
+        .encode(&[]);
+        let r1 = state.handle_packet(&syn, host_addr, now);
+        assert_eq!(r1.len(), 1);
+        let h1 = RelayHeader::parse(&r1[0].1).unwrap();
+        assert_eq!(h1.flag_lo, FLAG_SYN_ACK);
+        assert_eq!(h1.session_id, 1);
+
+        let r2 = state.handle_packet(&syn, peer_addr, now);
+        assert_eq!(r2.len(), 1);
+        let h2 = RelayHeader::parse(&r2[0].1).unwrap();
+        assert_eq!(h2.flag_lo, FLAG_SYN_ACK);
+        assert_eq!(h2.session_id, 2);
+
+        // 2. RoomIn (2000) from both peers -> ACK + RoomIn response (2001)
+        let room_in_1 = RelayHeader {
+            flag_lo: 0,
+            flag_hi: 0,
+            session_id: 1,
+            seq_no: 2,
+            ack_seq_no: 1,
+            command_id: CMD_ROOM_IN_REQ,
+        }
+        .encode(b"idac_room_0001\0");
+        let rr1 = state.handle_packet(&room_in_1, host_addr, now);
+        assert_eq!(rr1.len(), 2);
+        assert_eq!(RelayHeader::parse(&rr1[0].1).unwrap().flag_lo, FLAG_ACK);
+        let res1 = RelayHeader::parse(&rr1[1].1).unwrap();
+        assert_eq!(res1.flag_lo, 0);
+        assert_eq!(res1.command_id, CMD_ROOM_IN_RES);
+
+        let room_in_2 = RelayHeader {
+            flag_lo: 0,
+            flag_hi: 0,
+            session_id: 2,
+            seq_no: 2,
+            ack_seq_no: 1,
+            command_id: CMD_ROOM_IN_REQ,
+        }
+        .encode(b"idac_room_0001\0");
+        let _ = state.handle_packet(&room_in_2, peer_addr, now);
+
+        // 3. WanIP request (2010) from client -> returns Host's VPN IP (not 127.0.0.1!) with trailing comma
+        let wan_req = RelayHeader {
+            flag_lo: 0,
+            flag_hi: 0,
+            session_id: 2,
+            seq_no: 3,
+            ack_seq_no: 1,
+            command_id: CMD_WAN_IP_REQ,
+        }
+        .encode(&[]);
+        let wr = state.handle_packet(&wan_req, peer_addr, now);
+        assert_eq!(wr.len(), 2);
+        let wan_res_hdr = RelayHeader::parse(&wr[1].1).unwrap();
+        assert_eq!(wan_res_hdr.command_id, CMD_WAN_IP_RES);
+        assert_eq!(
+            std::str::from_utf8(&wr[1].1[RELAY_HEADER_LEN..]).unwrap(),
+            "1,192.168.194.38,50011,"
+        );
+
+        // 4. Data packet (1000) from Host -> forwarded to Client
+        let data_pkt = RelayHeader {
+            flag_lo: 0,
+            flag_hi: 0,
+            session_id: 1,
+            seq_no: 4,
+            ack_seq_no: 1,
+            command_id: CMD_DATA,
+        }
+        .encode(b"hello_opponent");
+        let fwd = state.handle_packet(&data_pkt, host_addr, now);
+        assert_eq!(fwd.len(), 1);
+        assert_eq!(fwd[0].0, peer_addr);
+        assert_eq!(fwd[0].1, data_pkt);
     }
 }
