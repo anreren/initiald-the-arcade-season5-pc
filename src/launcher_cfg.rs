@@ -1608,24 +1608,16 @@ pub fn detect_radmin_or_lan_ip() -> String {
     crate::matching::detect_local_lan_ip().unwrap_or_default()
 }
 
-/// Friendly names for all 16 Season 5 `EEventCollaboType` entries (`collabo_id = 0..15`).
+/// Season 5 `EEventCollaboType` entries that have verified menu/title/tips UI assets
+/// present in `GameProject-WindowsNoEditor.pak`.
 pub const COLLABO_OPTIONS: &[(u32, &str)] = &[
     (0, "0 - None (Off)"),
-    (1, "1 - Wangan Midnight (WMN)"),
-    (2, "2 - Touhou Project 1"),
-    (3, "3 - Lifeguard"),
-    (4, "4 - MF Ghost (Manga)"),
-    (5, "5 - Initial D 20th Anniversary"),
     (6, "6 - Touhou Project 2"),
     (7, "7 - Hatsune Miku Project DIVA"),
     (8, "8 - Hot Version"),
     (9, "9 - Touhou Project 3"),
-    (10, "10 - Pop Team Epic"),
-    (11, "11 - The Quintessential Quintuplets"),
     (12, "12 - MF Ghost (Anime)"),
     (13, "13 - Kaiji"),
-    (14, "14 - maimai"),
-    (15, "15 - Like a Dragon (Yakuza)"),
 ];
 
 pub const EXPANSION_OPTIONS: &[(u32, &str)] = &[

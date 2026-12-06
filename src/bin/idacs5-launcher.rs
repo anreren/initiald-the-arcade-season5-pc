@@ -335,28 +335,21 @@ impl IdacLauncherApp {
                     .unwrap_or("Collabo Event");
                 let file = match self.srv.collabo_id {
                     0 => "collabo_0.png",
-                    1 => "collabo_1.png",
-                    2 => "collabo_2.png",
-                    3 => "collabo_3.png",
-                    4 => "collabo_4.png",
-                    5 => "collabo_5.png",
                     6 => "collabo_6.png",
                     7 => "collabo_7.png",
                     8 => "collabo_8.png",
                     9 => "collabo_9.png",
-                    10 => "collabo_10.png",
-                    11 => "collabo_11.png",
                     12 => "collabo_12.png",
                     13 => "collabo_13.png",
                     _ => "collabo_default.png",
                 };
                 let rewards: &'static [&'static str] = match self.srv.collabo_id {
-                    4 | 12 => &["MF Ghost Play Stamp Sheet", "Kanata / MFG Keychains & BGM", "Avatar Parts & Titles"],
-                    2 | 6 | 9 => &["Touhou Play Stamp Sheet", "Vinyls, Underneon & Stands", "Eurobeat Remix BGM"],
-                    7 => &["Project DIVA Stamp Sheet", "Miku Gauges & Stickers", "Collab BGM & Avatars"],
-                    8 => &["Hot Version Stamp Sheet", "Class Battle Titles & Gauges", "Dress-Up & Tuning Tokens"],
-                    13 => &["Kaiji Play Stamp Sheet", "Kaiji Meter & Chat Stamps", "Avatar Items & Titles"],
-                    _ => &["Collabo Play Stamp Sheet", "Limited Stickers & Gauges", "Avatar Parts, BGM & Titles"],
+                    12 => &["MF Ghost Play Stamp Sheet", "All Car Cosmetics, BGMs & Stickers", "Event Stamps & Tickets"],
+                    6 | 9 => &["Touhou Play Stamp Sheet", "All Car Cosmetics, BGMs & Stickers", "Touhou Title & Mode Assets"],
+                    7 => &["Project DIVA Stamp Sheet", "All Car Cosmetics, BGMs & Stickers", "DIVA Title & Video Assets"],
+                    8 => &["Hot Version Stamp Sheet", "All Car Cosmetics, BGMs & Stickers", "Hot Version Tips & Story"],
+                    13 => &["Kaiji Play Stamp Sheet", "All Car Cosmetics, BGMs & Stickers", "Kaiji Expansion & Chinchirorin"],
+                    _ => &["Standard Season 5 Menu", "All 820 Play Stamp Rewards", "Cosmetics, BGMs, Stickers & Tickets"],
                 };
                 (file, name.to_owned(), "Collabo Rally", rewards)
             }
@@ -1228,10 +1221,8 @@ impl IdacLauncherApp {
 
                 ui.columns(2, |c| {
                     c[0].checkbox(&mut self.srv.enable_stamp_event, "Play Stamp");
-                    c[0].checkbox(&mut self.srv.enable_battle_gift_event, "Battle Gift");
                     c[0].checkbox(&mut self.srv.enable_round_event, "Round Event");
                     c[0].checkbox(&mut self.srv.enable_timetrial_event, "Time Trial");
-                    c[1].checkbox(&mut self.srv.enable_league_rewards, "League");
                     c[1].checkbox(&mut self.srv.sandbox_free_tickets, "Sandbox Tickets");
                     c[1].checkbox(&mut self.gfx.auto_card, "Auto-Card");
                     c[1].checkbox(&mut self.gfx.skip_maintenance, "Timewarp");
