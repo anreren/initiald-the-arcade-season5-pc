@@ -869,7 +869,7 @@ dependencies = [
 
 [[package]]
 name = "initiald-the-arcade-season5-pc"
-version = "0.3.29"
+version = "0.3.30"
 dependencies = [
  "eframe",
  "image",

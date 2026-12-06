@@ -543,14 +543,32 @@ pub fn build_wal_userprofile_yaml(gfx: &GraphicsConfig, srv: &ServerConfig) -> S
         4 => ("1A", "9"),
         _ => ("07", "5"),
     };
-    let host_octet = if srv.cabinet_seat == 1 {
-        last_ipv4_octet(&srv.host_ip)
-            .or_else(|| last_ipv4_octet(&detect_radmin_or_lan_ip()))
-            .unwrap_or_else(|| default_octet.to_owned())
-    } else if srv.cabinet_seat >= 2 {
-        last_ipv4_octet(&detect_radmin_or_lan_ip()).unwrap_or_else(|| default_octet.to_owned())
+    let local_ip = if srv.cabinet_seat == 1 && !srv.host_ip.trim().is_empty() {
+        srv.host_ip.trim().to_owned()
     } else {
-        default_octet.to_owned()
+        detect_radmin_or_lan_ip()
+    };
+    let (subnet, router, host_octet) = if srv.cabinet_seat >= 1 {
+        let parts: Vec<&str> = local_ip.split('.').collect();
+        if parts.len() == 4 && parts[0] == "192" && parts[1] == "168" {
+            (
+                format!("{}.{}.{}.0", parts[0], parts[1], parts[2]),
+                format!("{}.{}.{}.254", parts[0], parts[1], parts[2]),
+                parts[3].to_owned(),
+            )
+        } else {
+            (
+                "192.168.158.0".to_owned(),
+                "192.168.158.254".to_owned(),
+                last_ipv4_octet(&local_ip).unwrap_or_else(|| default_octet.to_owned()),
+            )
+        }
+    } else {
+        (
+            "192.168.158.0".to_owned(),
+            "192.168.158.254".to_owned(),
+            default_octet.to_owned(),
+        )
     };
     let mut args = vec![
         "launch=Cabinet".to_owned(),
@@ -580,7 +598,9 @@ pub fn build_wal_userprofile_yaml(gfx: &GraphicsConfig, srv: &ServerConfig) -> S
          args: [{args_yaml}]\n\
          env:\n\
          \x20\x20WAL_ALLS_DIPSW: \"{dipsw}\"\n\
+         \x20\x20WAL_ALLS_SUBNET: \"{subnet}\"\n\
          \x20\x20WAL_ALLS_HOST: \"{host_octet}\"\n\
+         \x20\x20WAL_ALLS_ROUTER: \"{router}\"\n\
          \x20\x20WAL_WINDOW_POPUP: \"{popup}\"\n\
          \x20\x20WAL_KEEP_ASPECT_RATIO: \"{keep_aspect}\"\n\
          \x20\x20WAL_ALLS_AUTO_CARD: \"{auto_card}\"\n\
