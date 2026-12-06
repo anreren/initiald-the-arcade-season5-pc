@@ -340,9 +340,10 @@ pub fn collabo_display_name(collabo_id: u32) -> &'static str {
 /// parser at RVA `0x77c84e..0x77d359` and `DT_PlayStampDefaultSheet` (`sheet_design` 0..6,
 /// `sheet_stamp` 1..8).
 ///
-/// Every square (`1..=10`) across 45 sheets (450 rewards total) grants a car cosmetic item,
-/// alternating across Keyrings (`cat=22`), Tachometers (`cat=6`), Water Cups (`cat=26`),
-/// and Neon Lights (`cat=35`), with boosted stamp gain per play.
+/// Every square (`1..=10`) across 82 sheets (820 rewards total) grants a unique reward,
+/// alternating round-robin across all car cosmetics, BGMs, stickers, auras, start menu BGs,
+/// and all rewards from disabled/legacy events (Battle Gift, Round Event, Time Trial, Lottery),
+/// with boosted stamp gain per play.
 pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> Value {
     let stamp_id = active_stamp_event_id(cfg);
     let event_nm = collabo_display_name(cfg.collabo_id);
@@ -357,68 +358,126 @@ pub fn build_boot_stamp_info(cfg: &ServerConfig, start_dt: u64, end_dt: u64) -> 
     };
     let sheet_stamp = ((cfg.collabo_id % 8) + 1) as i32;
 
-    // Verified Season 5 ERewardCategoryID values & Factory DataTable ID ranges:
-    // - 22 (MirrorAccessory / Keyrings):    1..=150 (from DT_MirrorAccessory)
-    // - 6  (Meter / Tachometers):           1..=112 (from DT_WidgetSetting_Factory_CustomizeMeter)
-    // - 26 (PaperCup / Water Cups):         1..=65  (from DT_WidgetSetting_Factory_CustomizeCup)
-    // - 35 (Liminous / Neon Lights):        1..=126 (from DT_NeonTableInfo)
-    const CAT_KEYRING: u32 = 22;
-    const CAT_TACHOMETER: u32 = 6;
-    const CAT_WATER_CUP: u32 = 26;
-    const CAT_NEON: u32 = 35;
+    // Verified Season 5 ERewardCategoryID values & PAK DataTable IDs:
+    const CAT_CUSTOMIZE_TICKET: u32 = 3;
+    const CAT_AVATAR_TICKET: u32 = 5;
+    const CAT_TACHOMETER: u32 = 6;       // DT_WidgetSetting_Factory_CustomizeMeter (1..=112)
+    const CAT_AURA_SHAPE: u32 = 7;       // DT_AuraShapeInfo (1..=29)
+    const CAT_AURA_COLOR: u32 = 8;       // DT_AuraColorInfo (1..=11)
+    const CAT_AVATAR_BG: u32 = 18;       // Event Avatar BG (117)
+    const CAT_CHAT_STAMP: u32 = 21;      // Battle Gift + Round Event + Time Trial stamps
+    const CAT_KEYCHAIN: u32 = 22;        // DT_MirrorAccessory (1..=150)
+    const CAT_FULL_TUNE_TICKET: u32 = 25;
+    const CAT_WATER_CUP: u32 = 26;       // DT_WidgetSetting_Factory_CustomizeCup (1..=65)
+    const CAT_BGM: u32 = 27;             // Race BGMs (1..=120)
+    const CAT_START_MENU_BG: u32 = 31;   // DT_StartMenuBG (1..=21)
+    const CAT_DX_COLOR: u32 = 32;        // DT_CarShopColor_Deluxe (1..=77)
+    const CAT_AURA_LINE: u32 = 33;       // DT_AuraWhiteLineTable (1..=11)
+    const CAT_FULL_TUNE_FRAG: u32 = 34;  // Full-Tune Car Ticket Fragments
+    const CAT_NEON: u32 = 35;            // DT_NeonTableInfo (1..=126)
+    const CAT_TEAM_STICKER: u32 = 36;    // DT_TeamLogoList (81 verified IDs)
 
-    let mut next_keyring = 1u32;
-    let mut next_tach = 1u32;
-    let mut next_cup = 1u32;
-    let mut next_neon = 1u32;
+    const TEAM_STICKER_IDS: &[u32] = &[
+        1, 2, 3, 4, 11, 12, 13, 14, 21, 22, 23, 24,
+        230090, 230091, 230092, 230093, 230094, 230095, 230096, 230097,
+        230098, 230099, 230100, 230101, 230102, 230103,
+        240501, 240502, 240503, 240504, 240511, 240512, 240513, 240514,
+        240521, 240522, 240523, 240524, 240531, 240532, 240533, 240534,
+        240541, 240542, 240543, 240544, 240551,
+        260501, 260502, 260503, 260504, 260511, 260512, 260513, 260514,
+        260521, 260522, 260523, 260524, 260531, 260541, 260542, 260543,
+        260544, 260551, 260552, 260553, 260554, 260901, 260902, 260903,
+        309001, 309002, 309003, 309004, 309005, 309006, 309007, 309008,
+        309009, 309010,
+    ];
 
-    // Interleave all 4 cosmetic categories round-robin until all Tachometers (112),
-    // Water Cups (65), Neon Lights (126), and 147 Keyrings are placed across 45 sheets (450 squares).
-    const TOTAL_SHEETS: u32 = 45;
-    const SQUARES_PER_SHEET: u32 = 10;
-    let mut rewards: Vec<(u32, u32)> = Vec::with_capacity((TOTAL_SHEETS * SQUARES_PER_SHEET) as usize);
-    let mut turn = 0usize;
-    while rewards.len() < (TOTAL_SHEETS * SQUARES_PER_SHEET) as usize {
-        let picked = match turn % 4 {
-            0 => {
-                let id = next_keyring;
-                next_keyring = if next_keyring >= 150 { 1 } else { next_keyring + 1 };
-                Some((CAT_KEYRING, id))
+    // Build per-category queues so rewards alternate cleanly across every square
+    let keychains: Vec<(u32, u32)> = (1..=150).map(|id| (CAT_KEYCHAIN, id)).collect();
+    let tachometers: Vec<(u32, u32)> = (1..=112).map(|id| (CAT_TACHOMETER, id)).collect();
+    let water_cups: Vec<(u32, u32)> = (1..=65).map(|id| (CAT_WATER_CUP, id)).collect();
+    let neons: Vec<(u32, u32)> = (1..=126).map(|id| (CAT_NEON, id)).collect();
+    let bgms: Vec<(u32, u32)> = (1..=120).map(|id| (CAT_BGM, id)).collect();
+    let dx_colors: Vec<(u32, u32)> = (1..=77).map(|id| (CAT_DX_COLOR, id)).collect();
+    let stickers: Vec<(u32, u32)> = TEAM_STICKER_IDS.iter().map(|&id| (CAT_TEAM_STICKER, id)).collect();
+    let mut auras: Vec<(u32, u32)> = Vec::with_capacity(51);
+    for id in 1..=29 {
+        auras.push((CAT_AURA_SHAPE, id));
+    }
+    for id in 1..=11 {
+        auras.push((CAT_AURA_COLOR, id));
+    }
+    for id in 1..=11 {
+        auras.push((CAT_AURA_LINE, id));
+    }
+    let menu_bgs: Vec<(u32, u32)> = (1..=21).map(|id| (CAT_START_MENU_BG, id)).collect();
+    // All rewards from disabled/legacy events (Battle Gift, Round Event, Time Trial, Lottery)
+    let event_rewards: Vec<(u32, u32)> = vec![
+        // Battle Gift drops
+        (CAT_CHAT_STAMP, 418),
+        (CAT_CHAT_STAMP, 419),
+        (CAT_CHAT_STAMP, 422),
+        (CAT_CHAT_STAMP, 423),
+        (CAT_CHAT_STAMP, 426),
+        (CAT_CHAT_STAMP, 427),
+        // Round Event milestones
+        (CAT_CHAT_STAMP, 34),
+        (CAT_CHAT_STAMP, 35),
+        (CAT_CHAT_STAMP, 317),
+        (CAT_CHAT_STAMP, 370),
+        // Time Trial Event milestones
+        (CAT_CHAT_STAMP, 496),
+        (CAT_CHAT_STAMP, 497),
+        (CAT_AVATAR_BG, 117),
+        // League / Lottery / Progression tickets
+        (CAT_FULL_TUNE_FRAG, 1),
+        (CAT_CUSTOMIZE_TICKET, 2),
+        (CAT_AVATAR_TICKET, 2),
+        (CAT_FULL_TUNE_TICKET, 1),
+    ];
+
+    let buckets: [Vec<(u32, u32)>; 10] = [
+        keychains,
+        tachometers,
+        water_cups,
+        neons,
+        bgms,
+        dx_colors,
+        stickers,
+        auras,
+        menu_bgs,
+        event_rewards,
+    ];
+    let mut cursors = [0usize; 10];
+    let total_items: usize = buckets.iter().map(Vec::len).sum();
+    const SQUARES_PER_SHEET: usize = 10;
+    let total_sheets = (total_items + SQUARES_PER_SHEET - 1) / SQUARES_PER_SHEET;
+    let target_len = total_sheets * SQUARES_PER_SHEET;
+
+    let mut rewards: Vec<(u32, u32)> = Vec::with_capacity(target_len);
+    while rewards.len() < total_items {
+        for b in 0..buckets.len() {
+            if cursors[b] < buckets[b].len() {
+                rewards.push(buckets[b][cursors[b]]);
+                cursors[b] += 1;
             }
-            1 if next_tach <= 112 => {
-                let id = next_tach;
-                next_tach += 1;
-                Some((CAT_TACHOMETER, id))
-            }
-            2 if next_cup <= 65 => {
-                let id = next_cup;
-                next_cup += 1;
-                Some((CAT_WATER_CUP, id))
-            }
-            3 if next_neon <= 126 => {
-                let id = next_neon;
-                next_neon += 1;
-                Some((CAT_NEON, id))
-            }
-            _ => None,
-        };
-        if let Some(item) = picked {
-            rewards.push(item);
         }
-        turn += 1;
+    }
+    // Pad final sheet (if needed) with Full-Tune Fragments so every square 1..=10 has a reward
+    while rewards.len() < target_len {
+        rewards.push((CAT_FULL_TUNE_FRAG, 1));
     }
 
-    let mut sheets = Vec::with_capacity(TOTAL_SHEETS as usize);
-    for sheet_idx in 0..TOTAL_SHEETS {
-        let sheet_no = sheet_idx + 1;
-        let loop_flag = if sheet_no == TOTAL_SHEETS { 1 } else { 0 };
-        let mut stamp_sheet = Vec::with_capacity(SQUARES_PER_SHEET as usize);
+    let mut sheets = Vec::with_capacity(total_sheets);
+    for sheet_idx in 0..total_sheets {
+        let sheet_no = (sheet_idx + 1) as u32;
+        let loop_flag = if sheet_idx + 1 == total_sheets { 1 } else { 0 };
+        let mut stamp_sheet = Vec::with_capacity(SQUARES_PER_SHEET);
         for masu in 1..=SQUARES_PER_SHEET {
-            let idx = (sheet_idx * SQUARES_PER_SHEET + (masu - 1)) as usize;
+            let idx = sheet_idx * SQUARES_PER_SHEET + (masu - 1);
             let (cat_a, type_a) = rewards[idx];
             let is_end = masu == SQUARES_PER_SHEET;
             stamp_sheet.push(json!({
-                "reward_setting_masu": masu,
+                "reward_setting_masu": masu as u32,
                 "reward_category_a": cat_a,
                 "reward_type_a": type_a,
                 "reward_category_b": if is_end { 1 } else { 0 },
