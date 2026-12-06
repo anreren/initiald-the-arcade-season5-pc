@@ -1462,11 +1462,14 @@ impl IdacLauncherApp {
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.custom_runner_input).desired_width(420.0));
                 if secondary_btn(ui, "Add Runner").clicked() {
-                    if let Some(entry) = resolve_custom_runner(&self.custom_runner_input) {
-                        self.gfx.custom_runners.push(entry.path.clone());
-                        self.gfx.proton_wine_path = entry.path.clone();
-                        self.runners.push(entry);
-                        self.custom_runner_input.clear();
+                    match resolve_custom_runner(&self.custom_runner_input) {
+                        Ok(entry) => {
+                            self.gfx.custom_runners.push(entry.path.clone());
+                            self.gfx.proton_wine_path = entry.path.clone();
+                            self.runners.push(entry);
+                            self.custom_runner_input.clear();
+                        }
+                        Err(e) => self.set_err(e),
                     }
                 }
             });
