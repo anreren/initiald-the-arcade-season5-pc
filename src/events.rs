@@ -820,14 +820,40 @@ pub fn build_boot_gacha_data(start_dt: u64, end_dt: u64) -> Value {
 
 /// Builds an enriched `Boot/getTimereleaseData` response by reading the game's own
 /// `TimeReleaseDefault/TimeReleaseData.bin` (preserving 100% of Season 5 cars, courses,
-/// parts, menus, and music lists untouched) and appending all `Story_01..07` chapters
-/// from `DT_Story_0X_Chapter` so `Story_02..07` appear in Single Story immediately.
+/// parts, menus, and music lists untouched), appending the post-launch Season 5 courses
+/// (`84`/`86` Manazuru / `coute103` and `88`/`90` Usui Snow / `coute104`, day & night),
+/// and appending all `Story_01..07` chapters from `DT_Story_0X_Chapter` so `Story_02..07`
+/// appear in Single Story immediately.
 pub fn build_boot_timerelease_data(fallback_upstream: Value) -> Value {
     let mut base = load_default_timerelease_json().unwrap_or(fallback_upstream);
     let Some(obj) = base.as_object_mut() else {
         return base;
     };
     obj.insert("status_code".into(), json!("0"));
+
+    // Unlock post-launch Season 5 courses present in DT_CourseInfo (`row 21..22`)
+    // but omitted from the default TimeReleaseData.bin (which stops at course_id 82):
+    // - 84, 86: Manazuru (Coute103, Forward / Backward)
+    // - 88, 90: Usui Snow (Coute104, Clockwise / Counter-Clockwise)
+    let course_list = obj
+        .entry("course_list".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if let Some(arr) = course_list.as_array_mut() {
+        for course_id in [84u64, 86, 88, 90] {
+            for course_day in [0u64, 1] {
+                let exists = arr.iter().any(|item| {
+                    item.get("course_id").and_then(Value::as_u64) == Some(course_id)
+                        && item.get("course_day").and_then(Value::as_u64) == Some(course_day)
+                });
+                if !exists {
+                    arr.push(json!({
+                        "course_id": course_id,
+                        "course_day": course_day
+                    }));
+                }
+            }
+        }
+    }
 
     // Exact (StoryTypeID, ChapterID) table from DT_Story_01..07_Chapter.uexp
     let all_story_chapters: &[(u32, &[u32])] = &[
@@ -935,6 +961,20 @@ mod tests {
             assert_eq!(rewards.len(), 50);
             let total_rate: u64 = rewards.iter().map(|r| r["rate"].as_u64().unwrap()).sum();
             assert_eq!(total_rate, 100);
+        }
+    }
+
+    #[test]
+    fn boot_timerelease_unlocks_manazuru_and_usui_snow() {
+        let tr = build_boot_timerelease_data(json!({ "course_list": [] }));
+        let courses = tr["course_list"].as_array().unwrap();
+        for cid in [84u64, 86, 88, 90] {
+            for day in [0u64, 1] {
+                assert!(
+                    courses.iter().any(|c| c["course_id"] == cid && c["course_day"] == day),
+                    "missing course_id={cid} course_day={day}"
+                );
+            }
         }
     }
 }

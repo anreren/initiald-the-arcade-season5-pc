@@ -23,11 +23,33 @@ const STEER_BRAKE_RVA: usize = 0x27345; // f3 0f 10 80 20 03 00 00 (movss xmm0, 
 const CRT_INIT_STATE_TABLE_1_RVA: usize = 0x01060; // populates .bss table at +0x21c570
 const CRT_INIT_JUDGE_TABLE_RVA: usize = 0x01180; // populates OnlineBattleJudge table at +0x21c630
 const JUDGE_STATE1_UPDATE_RVA: usize = 0x21c660; // non-zero once +0x01180 has run
+// `GameProject-Win64-Shipping.exe` RVA for `ASeqMenuSeasonResult::IsSeasonFirstPlay()`:
+// returns `byte ptr [rcx + 0x258]` which triggers `NewSeason_FirstPlayTips_01..03` on every card login.
+const GAME_IS_SEASON_FIRST_PLAY_RVA: usize = 0x7d0f60;
+const GAME_IS_SEASON_FIRST_PLAY_SIG: [u8; 8] = [0x0F, 0xB6, 0x81, 0x58, 0x02, 0x00, 0x00, 0xC3];
 
 pub fn spawn_indrun_patch_thread() {
     let _ = thread::Builder::new()
         .name("idac-indrun-patch".into())
         .spawn(|| {
+            // Skip the recurring Season 5 first-play announcement panels (`NewSeason_FirstPlayTips_01..03`)
+            // shown after card login before the garage/start menu.
+            unsafe {
+                let exe_base = GetModuleHandleW(std::ptr::null()) as usize;
+                if exe_base != 0 {
+                    let target = exe_base + GAME_IS_SEASON_FIRST_PLAY_RVA;
+                    if readable(target, GAME_IS_SEASON_FIRST_PLAY_SIG.len())
+                        && std::slice::from_raw_parts(target as *const u8, GAME_IS_SEASON_FIRST_PLAY_SIG.len())
+                            == GAME_IS_SEASON_FIRST_PLAY_SIG
+                    {
+                        patch_bytes(target, &[0x31, 0xC0, 0xC3, 0x90, 0x90, 0x90, 0x90, 0x90]);
+                        crate::server_config::log_line(
+                            "game: patched ASeqMenuSeasonResult::IsSeasonFirstPlay (+0x7d0f60) -> false",
+                        );
+                    }
+                }
+            }
+
             let wide: Vec<u16> = "IndRun.dll\0".encode_utf16().collect();
             loop {
                 let h = unsafe { GetModuleHandleW(wide.as_ptr()) };

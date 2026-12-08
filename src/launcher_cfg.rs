@@ -604,7 +604,23 @@ pub fn build_wal_userprofile_yaml(gfx: &GraphicsConfig, srv: &ServerConfig) -> S
          \x20\x20WAL_WINDOW_POPUP: \"{popup}\"\n\
          \x20\x20WAL_KEEP_ASPECT_RATIO: \"{keep_aspect}\"\n\
          \x20\x20WAL_ALLS_AUTO_CARD: \"{auto_card}\"\n\
-         \x20\x20WAL_ALLS_TIMEWARP: \"{timewarp}\"\n"
+         \x20\x20WAL_ALLS_TIMEWARP: \"{timewarp}\"\n\
+         input:\n\
+         \x20\x20keyboard:\n\
+         \x20\x20\x20\x20p1:\n\
+         \x20\x20\x20\x20\x20\x20KEY_LEFT: left\n\
+         \x20\x20\x20\x20\x20\x20KEY_RIGHT: right\n\
+         \x20\x20\x20\x20\x20\x20KEY_UP: accel,up\n\
+         \x20\x20\x20\x20\x20\x20KEY_DOWN: brake,down\n\
+         \x20\x20\x20\x20\x20\x20KEY_LEFTCTRL: b1\n\
+         \x20\x20\x20\x20\x20\x20KEY_A: b6\n\
+         \x20\x20\x20\x20\x20\x20KEY_S: b7\n\
+         \x20\x20\x20\x20\x20\x20KEY_KP1: kp1\n\
+         \x20\x20\x20\x20\x20\x20KEY_KP2: kp2\n\
+         \x20\x20\x20\x20\x20\x20KEY_KP3: kp3\n\
+         \x20\x20\x20\x20\x20\x20KEY_KP4: kp4\n\
+         \x20\x20\x20\x20\x20\x20KEY_KP5: kp5\n\
+         \x20\x20\x20\x20\x20\x20KEY_KP6: kp6\n"
     )
 }
 

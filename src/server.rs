@@ -468,7 +468,7 @@ pub fn enrich_config_data(resp: &mut Value, cfg: &ServerConfig, version: &str) {
         cfg.timerelease_avatar_gacha_no
     };
     let tr_ver = if cfg.timerelease_no == 0 {
-        102
+        103
     } else {
         cfg.timerelease_no
     };
@@ -608,7 +608,7 @@ mod tests {
             resp["domain_matching"],
             "http://192.168.158.254/310/initiald-matching/"
         );
-        assert_eq!(resp["timerelease_no"], 102);
+        assert_eq!(resp["timerelease_no"], 103);
         assert_eq!(resp["timerelease_avatar_gacha_no"], 102);
         assert_eq!(resp["gacha_chara_needs"], 100);
         assert_eq!(resp["collabo_id"], 12);
@@ -706,7 +706,7 @@ mod tests {
             b"{}",
         )
         .unwrap();
-        assert_eq!(resp["timerelease_no"], 102);
+        assert_eq!(resp["timerelease_no"], 103);
         assert_eq!(resp["timerelease_avatar_gacha_no"], 102);
         assert_eq!(resp["gacha_chara_needs"], 100);
         assert_eq!(resp["collabo_id"], 12);
